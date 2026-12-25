@@ -10,10 +10,7 @@
 
 //==============================================================================
 /**
-    The editor: "Javry Vari-Mu" - dark-navy brushed-steel 2U rack faceplate with
-    two warm back-lit ivory VU meters, a charcoal centre control plate, the silver
-    Lobster "Jasonpark" logo, the drawn portrait emblem (left, under the L meter)
-    and the "JasonPark" signature (right, under the R meter)
+    The editor: "Javry Vari-Mu" v1.1.0 - M-S mastering faceplate
     (native design grid 1408 x 704 = 2:1, default window 704 x 352, resizable
     with a locked 2.0 aspect ratio between 480 x 240 and 2112 x 1056).
 
@@ -22,24 +19,23 @@
     size, so the UI stays pixel-sharp at any scale.
 
     Resources/panel_bg.png holds all the static photo-real hardware at its
-    native 1408 x 704 resolution (retouched from the dark-navy 2U photo):
-      - two analog VU meter faces (back-lit ivory dial, 0..16 dB gain-reduction
-        scale: 0 at +58 deg / right, 16 at -58 deg / left, ticks every 0.5 dB,
-        brown 12..16 dB zone, "Javry" script, "GAIN REDUCTION dB", "VU", glass
-        frame and the pivot hub dome at the bottom edge);
-      - the charcoal control plate with every printed legend, the knurled knob
-        bodies (pointers erased) and the empty toggle slot recesses / LED sockets;
-      - the header prints (silver "Jasonpark" + "VARI-MU LIMITER COMPRESSOR"),
-        the portrait emblem and the signature silkscreens.
+    native 1408 x 704 resolution (tools/build_panel.py v1.1, the approved
+    javry_vari_mu_ms_preview_v2 design):
+      - silver Lobster "Jasonpark" (58 px, x1.18) + "VARI-MU M-S COMPRESSOR";
+      - two 70 % warm back-lit ivory VU gain-reduction dials (0..16 dB, 0 at
+        +58 deg / right, 16 at -58 deg / left) + silver "Mid" / "Side" labels;
+      - expanded charcoal plate (736 x 582) with the ten CNC satin-titanium
+        knobs (body only - pointers erased), printed legends / ticks / step
+        labels, empty toggle slot recesses and LED sockets, 4 corner screws.
 
     Everything live is drawn here on top of that photo:
-      - two analog VU needles (VU-ballistic gain reduction from the DSP,
-        pivot 238 / 1169.5, 291, angle = 58 deg - GR * 7.25 deg, 0 dB right);
-      - ten knob pointers (8 continuous knobs -135..+135 deg, 2 five-step
-        RECOVERY switches with detents at 0.2 / 0.4 / 0.6 / 4 / 8 s);
-      - seven chrome-ball toggles + soft LEDs (COMPRESS|LIMIT, L-R|M-S, LINK,
-        AUTO GAIN (ISO 226), HP SC (100 Hz), STD|T-BAR, BYPASS);
-      - live value read-outs under every knob.
+      - two VU needles: left = Mid GR (dB), right = Side GR (dB); pure gain
+        reduction (0.000 dB = needle resting at 0 dB on the right);
+      - ten engraved silver knob pointers (continuous 270 deg sweep, RECOVERY
+        5-step detents at 0.2 / 0.4 / 0.6 / 4 / 8 s);
+      - four chrome-ball toggles + soft LEDs (LINK, HP SC - 100 Hz,
+        STD / T-BAR, BYPASS);
+      - live 18 px value read-outs under every knob.
 */
 class JavryVariMuAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                               private juce::Timer
@@ -53,9 +49,9 @@ public:
 
 private:
     //==============================================================================
-    /** Rotary knob: the knurled body is in the background photo; this draws the
-        ivory pointer at the value angle (continuous 270 deg sweep, or the 5
-        detented positions of the RECOVERY switch). */
+    /** Rotary knob: the CNC satin-titanium body is in the background photo; this
+        draws the engraved silver pointer at the value angle (continuous 270 deg
+        sweep, or the 5 detented positions of the RECOVERY switch). */
     class KnobSlider final : public juce::Slider
     {
     public:
@@ -72,8 +68,8 @@ private:
     };
 
     //==============================================================================
-    /** Chrome-ball toggle + soft LED: the slot recess and LED socket are in the
-        background photo; this draws the ball (left = off, right = on) and the LED. */
+    /** Chrome-ball toggle + soft LED: the slot recess is in the background photo;
+        this draws the ball (left = off, right = on) and the LED. */
     class ToggleLever final : public juce::Button
     {
     public:
@@ -109,17 +105,23 @@ private:
     static constexpr int   kDefaultWidth  = 704;          // 0.5x of the design grid
     static constexpr int   kDefaultHeight = 352;
 
-    // ---- analog VU meters (gain reduction 0 .. 16 dB: 0 at +58 deg, 16 at -58 deg) ----
-    static constexpr float kPivotX[2]   = { 238.0f, 1169.5f };
-    static constexpr float kPivotY      = 291.0f;
-    static constexpr float kMeterX0[2]  = { 54.0f, 985.0f };
-    static constexpr float kMeterX1[2]  = { 422.0f, 1354.0f };
-    static constexpr float kMeterY0     = 112.0f;
-    static constexpr float kMeterY1     = 294.5f;
+    // ---- 70 % VU meters (GR 0 .. 16 dB: 0 at +58 deg, 16 at -58 deg) ---------------------
+    //      left meter = Mid GR, right meter = Side GR (geometry mirrors tools/build_panel.py)
+    static constexpr float kPivotX[2]      = { 177.05f, 1231.30f };
+    static constexpr float kPivotY         = 369.65f;
+    static constexpr float kMeterGlassX0[2] = { 48.25f, 1102.15f };
+    static constexpr float kMeterGlassX1[2] = { 305.85f, 1360.45f };
+    static constexpr float kMeterGlassY0    = 244.35f;
+    static constexpr float kMeterGlassY1    = 372.10f;
+    static constexpr float kMeterTileX0[2]  = { 27.25f, 1086.75f };
+    static constexpr float kMeterTileY0     = 230.0f;
+    static constexpr float kMeterTileW[2]   = { 293.5f, 294.5f };
+    static constexpr float kMeterTileH      = 234.0f;
+
     static constexpr float kDialHalfDeg = 58.0f;
-    static constexpr float kNeedleLen   = 139.5f;
-    static constexpr float kNeedleBase  = 2.2f;
-    static constexpr float kNeedleTip   = 0.7f;
+    static constexpr float kNeedleLen   = 97.86f;   // (143 - 3.2) * 0.70
+    static constexpr float kNeedleBase  = 1.505f;   // 2.15 * 0.70
+    static constexpr float kNeedleTip   = 0.385f;   // 0.55 * 0.70
 
     static float meterAngleDeg (float grDb) noexcept
     {
@@ -127,43 +129,43 @@ private:
                - juce::jlimit (0.0f, 16.0f, grDb) * (2.0f * kDialHalfDeg / 16.0f);
     }
 
-    // ---- ten knobs: 5 columns x 2 rows on the charcoal control plate -------------------
-    static constexpr float kKnobBox     = 56.0f;
-    static constexpr float kPtrR0       = 2.6f;
-    static constexpr float kPtrR1       = 20.6f;
-    static constexpr float kPtrW        = 3.2f;
-    static constexpr float kValueY[2]   = { 224.0f, 439.5f };
-    static constexpr float kValueFontH  = 11.2f;
+    // ---- ten CNC knobs: 5 columns x 2 rows on the expanded centre plate -----------------
+    static constexpr float kKnobBox     = 96.0f;
+    static constexpr float kKnobR       = 46.0f;
+    static constexpr float kPtrR0       = 3.6f;
+    static constexpr float kPtrR1       = 40.25f;   // 0.875 * 46
+    static constexpr float kPtrW        = 4.2f;
+    static constexpr float kValueY[2]   = { 320.0f, 566.0f };
+    static constexpr float kValueFontH  = 18.0f;
 
     static constexpr KnobDef kKnobs[10] = {
-        { JavryVariMuAudioProcessor::paramRecoveryL,  509.8f, 178.2f, true  , 0 },
-        { JavryVariMuAudioProcessor::paramOutputL,    607.2f, 177.2f, false , 0 },
-        { JavryVariMuAudioProcessor::paramDualInput,  704.2f, 179.2f, false , 0 },
-        { JavryVariMuAudioProcessor::paramOutputR,    801.2f, 177.8f, false , 0 },
-        { JavryVariMuAudioProcessor::paramRecoveryR,  898.5f, 178.2f, true  , 0 },
-        { JavryVariMuAudioProcessor::paramThresholdL, 509.5f, 397.5f, false , 1 },
-        { JavryVariMuAudioProcessor::paramAttackL,    606.2f, 396.8f, false , 1 },
-        { JavryVariMuAudioProcessor::paramMix,        703.5f, 397.8f, false , 1 },
-        { JavryVariMuAudioProcessor::paramAttackR,    801.2f, 395.8f, false , 1 },
-        { JavryVariMuAudioProcessor::paramThresholdR, 898.2f, 396.8f, false , 1 }
+        { JavryVariMuAudioProcessor::paramRecoveryL,  428.0f, 228.0f, true  , 0 },   // MID RECOVERY
+        { JavryVariMuAudioProcessor::paramOutputL,    566.0f, 228.0f, false , 0 },   // MID OUTPUT
+        { JavryVariMuAudioProcessor::paramDualInput,  704.0f, 228.0f, false , 0 },   // DUAL INPUT
+        { JavryVariMuAudioProcessor::paramOutputR,    842.0f, 228.0f, false , 0 },   // SIDE OUTPUT
+        { JavryVariMuAudioProcessor::paramRecoveryR,  980.0f, 228.0f, true  , 0 },   // SIDE RECOVERY
+        { JavryVariMuAudioProcessor::paramThresholdL, 428.0f, 472.0f, false , 1 },   // MID THRESHOLD
+        { JavryVariMuAudioProcessor::paramAttackL,    566.0f, 472.0f, false , 1 },   // MID ATTACK
+        { JavryVariMuAudioProcessor::paramMix,        704.0f, 472.0f, false , 1 },   // DRY / WET
+        { JavryVariMuAudioProcessor::paramAttackR,    842.0f, 472.0f, false , 1 },   // SIDE ATTACK
+        { JavryVariMuAudioProcessor::paramThresholdR, 980.0f, 472.0f, false , 1 }    // SIDE THRESHOLD
     };
 
-    // ---- seven toggles (slot centres / LED centres measured from the photo) ------------
-    static constexpr float kToggleBoxW      = 52.0f;
+    // ---- four toggles (single row: LINK | HP SC - 100 Hz | STD / T-BAR | BYPASS) --------
+    static constexpr float kToggleBoxW      = 84.0f;
     static constexpr float kToggleLedTop    = 14.0f;   // LED centre, design px from box top
     static constexpr float kToggleBoxBottom = 13.0f;   // box bottom, design px below slot centre
-    static constexpr float kBallR           = 6.8f;
-    static constexpr float kBallDx          = 16.5f;   // ball offset from slot centre (off / on)
-    static constexpr float kBallDy          = 0.6f;    // ball sits slightly above slot centre
+    static constexpr float kBallR           = 9.5f;
+    static constexpr float kBallDx          = 23.0f;   // ball offset from slot centre (off / on)
+    static constexpr float kBallDy          = 0.8f;    // ball sits slightly above slot centre
+    static constexpr float kLedR            = 8.2f;
+    static constexpr float kLedGlowR        = 17.0f;
 
-    static constexpr ToggleDef kToggles[7] = {
-        { JavryVariMuAudioProcessor::paramLimit,    560.0f, 283.5f, 257.0f, 0xffffb248u },  // LIMIT      amber
-        { JavryVariMuAudioProcessor::paramMidSide,  849.0f, 283.5f, 257.0f, 0xffc9b6ffu },  // M-S        lavender
-        { JavryVariMuAudioProcessor::paramLink,     560.0f, 516.5f, 487.0f, 0xff7df0c0u },  // LINK       mint
-        { JavryVariMuAudioProcessor::paramAutoGain, 705.5f, 516.5f, 487.0f, 0xff8fe8ffu },  // AUTO GAIN  ice cyan
-        { JavryVariMuAudioProcessor::paramHpSc,     849.0f, 516.5f, 487.0f, 0xffffc76bu },  // HP SC      amber
-        { JavryVariMuAudioProcessor::paramTbar,     560.0f, 590.0f, 561.5f, 0xffffa06eu },  // T-BAR      orange
-        { JavryVariMuAudioProcessor::paramBypass,   849.0f, 590.0f, 561.5f, 0xffff5c4au }   // BYPASS     red
+    static constexpr ToggleDef kToggles[4] = {
+        { JavryVariMuAudioProcessor::paramLink,   448.0f, 644.0f, 601.0f, 0xff7df0c0u },  // LINK    mint
+        { JavryVariMuAudioProcessor::paramHpSc,   618.0f, 644.0f, 601.0f, 0xffffc76bu },  // HP SC   amber
+        { JavryVariMuAudioProcessor::paramTbar,   788.0f, 644.0f, 601.0f, 0xffffa06eu },  // T-BAR   orange
+        { JavryVariMuAudioProcessor::paramBypass, 958.0f, 644.0f, 601.0f, 0xffff5c4au }   // BYPASS  red
     };
 
     //==============================================================================
@@ -172,8 +174,8 @@ private:
 
     std::array<std::unique_ptr<KnobSlider>, 10> knobs;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 10> knobAttachments;
-    std::array<std::unique_ptr<ToggleLever>, 7> toggles;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 7> toggleAttachments;
+    std::array<std::unique_ptr<ToggleLever>, 4> toggles;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 4> toggleAttachments;
     std::unique_ptr<juce::ComponentBoundsConstrainer> aspectConstrainer;
 
     // cached live state (updated at 60 Hz)

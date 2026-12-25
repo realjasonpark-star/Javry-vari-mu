@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Javry_Vari_Mu VERSION 1.0.0 LANGUAGES C CXX)
+project(Javry_Vari_Mu VERSION 1.1.0 LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 # Build settings
@@ -29,17 +29,18 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 # ---------------------------------------------------------------------------
-# Embedded resources (2U dark-navy rack faceplate, 1408 x 704 design grid):
-#   - panel_bg.png : dark-navy brushed-steel Javry Vari-Mu front panel (rack
-#                    slots / screws / silver Lobster "Jasonpark" + "VARI-MU
-#                    LIMITER COMPRESSOR" / two warm ivory back-lit VU dials
-#                    with the clean 0..16 dB gain-reduction scale (0 = +58 deg,
-#                    16 = -58 deg, brown 12..16 dB zone) / charcoal control plate
-#                    with legends, knurled knob bodies (pointers erased), empty
-#                    toggle slot recesses and LED sockets / silver portrait emblem
-#                    under the left meter + JasonPark signature under the right
-#                    meter; all live elements - needles, pointers, chrome balls,
-#                    LEDs, value read-outs - are drawn by the editor)
+# Embedded resources (2U dark-navy rack faceplate, 1408 x 704 design grid) - v1.1.0 M-S mastering UI:
+#   - panel_bg.png : dark-navy brushed-steel Javry Vari-Mu v1.1 front panel
+#                    (rack slots / screws / silver Lobster "Jasonpark" 58 px +
+#                    "VARI-MU M-S COMPRESSOR" / two 70 % warm ivory back-lit VU
+#                    gain-reduction dials with the clean 0..16 dB scale (0 = +58 deg,
+#                    16 = -58 deg, brown 12..16 dB zone) + silver "Mid" / "Side"
+#                    labels / expanded charcoal plate 736 x 582 with legends,
+#                    ticks, ten CNC satin-titanium knob bodies (pointers erased),
+#                    four empty toggle slot recesses and LED sockets / 4 plate
+#                    screws; all live elements - needles, glass gloss, engraved
+#                    silver pointers, chrome balls, LEDs, 18 px value read-outs -
+#                    are drawn by the editor)
 # ---------------------------------------------------------------------------
 juce_add_binary_data(JavryVariMuData
     SOURCES
@@ -63,11 +64,11 @@ endif()
 juce_add_plugin(Javry_Vari_Mu
     COMPANY_NAME             "JasonPark Audio"
     PRODUCT_NAME             "Javry Vari-Mu"
-    VERSION                  1.0.0
+    VERSION                  1.1.0
     BUNDLE_ID                com.jasonparkaudio.javryvarimu
     PLUGIN_MANUFACTURER_CODE Jprk
     PLUGIN_CODE              Jvrm
-    DESCRIPTION              "Stereo variable-bias (vari-mu) tube limiter compressor - remote-cut-off soft-plus tube gain cell driven by a 12AL5 feedback side-chain, 8x linear-phase half-band FIR oversampling, nickel transformer flux + hysteresis, Javry Class-A 6-harmonic glue, 100 Hz HP SC, M-S, DRY/WET, ISO 226 equal-loudness auto gain"
+    DESCRIPTION              "Dedicated M-S mastering variable-bias (vari-mu) tube compressor - M/S matrix (Mid = left path, Side = right path), independent or linked M/S compression, COMPRESS only, remote-cut-off soft-plus tube gain cell driven by a 12AL5 feedback side-chain, 8x linear-phase half-band FIR oversampling, nickel transformer flux + hysteresis + HF loss, Javry Class-A 6-harmonic glue, 100 Hz HP SC, DRY/WET, hard-wire bypass"
     IS_SYNTH                 FALSE
     NEEDS_MIDI_INPUT         FALSE
     NEEDS_MIDI_OUTPUT        FALSE

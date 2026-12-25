@@ -1,12 +1,26 @@
 #pragma once
 
 //==============================================================================
-//  Javry Vari-Mu  -  core DSP  (juce-free, 64-bit double precision)
+//  Javry Vari-Mu  -  core DSP  (juce-free, 64-bit double precision)   v1.1.0
 //
-//  Clean-room, circuit-equation based model of a variable-bias (variable-mu)
-//  tube limiter / compressor in the spirit of the classic 6386 / 5670 /
-//  6BA6 remote-cut-off tube stereo limiters:
+//  Dedicated M-S mastering variable-bias (vari-mu) tube compressor in the
+//  spirit of the classic 6386 / 5670 / 6BA6 remote-cut-off tube units.
 //
+//  v1.1.0 signal architecture (fixed, no mode switches):
+//      input L/R -> M-S encode:  Mid  = (L + R) / 2   -> Left processing path
+//                                Side = (L - R) / 2   -> Right processing path
+//      -> independent (LINK off) or stereo-linked (LINK on) compression
+//      -> M-S decode:  L = Mid + Side,  R = Mid - Side
+//      -> output L/R.
+//    * A pure Mid signal (L == R) travels only through the Left / Mid path.
+//    * A pure Side signal (L == -R) travels only through the Right / Side path.
+//    * Front-panel VU meters are dedicated gain-reduction meters:
+//        left meter  = Mid GR (dB),  right meter = Side GR (dB)
+//      (pure GR: 0.000 dB with no signal / below threshold / BYPASS).
+//    * COMPRESS only (soft-knee 8 dB, ~1.5:1 then variable rising ratio;
+//      T-BAR / STD tube families unchanged); LIMIT mode and AUTO GAIN removed.
+//
+//  Core chain (unchanged from the verified v1.0 DSP, all 64-bit double):
 //   1. 8x oversampling with linear-phase half-band FIR stages (Kaiser
 //      beta = 10.5, 257 taps, stop-band <= -107.5 dB from 0.273 cyc/sample,
 //      pass-band ripple 0.00003 dB to 0.227 cyc/sample).
@@ -14,89 +28,54 @@
 //        host 88.2 / 96 kHz    -> 4x  (352.8 / 384 kHz internal)
 //        host 176.4 / 192 kHz  -> 2x  (352.8 / 384 kHz internal)
 //        host 352.8 / 384 kHz  -> 1x
-//   2. Full balanced Class-A tube chain at the internal rate, per channel:
+//   2. Full balanced Class-A tube chain at the internal rate, per M/S channel:
 //        (a) input nickel stacked-core transformer: DC-killed (8 Hz HP) leaky
 //            flux integrator (4 Hz core knee) with flux saturation
 //            phi^3 / (1 + (phi/phi_s)^2) and hysteresis-loss term phi*|phi|
-//            (the flux is partially self-consistent, kTrFluxSelfCons = 0.25, so
-//            the core's own saturation voltage drop feeds back into its flux:
-//            no LF flux boost, flat-to-natural roll-off, harmonics kept);
-//            plus a gentle first-order nickel-core HF loss shelf
-//            (-0.34 dB @ 20 kHz per transformer, -0.68 dB in + out together);
+//            (partial self-consistency 0.25: no LF flux boost, flat-to-natural
+//            roll-off, harmonics kept); plus a gentle first-order nickel-core
+//            HF loss shelf (-0.34 dB @ 20 kHz per transformer, -0.68 dB in+out);
 //        (b) variable-bias (vari-mu) gain cell: a remote-cut-off soft-plus
 //            transfer  y = 2*(F(b) - F(b - k*x))/k,  F = softplus.
 //            The grid bias b is driven by the feedback side-chain detector:
 //                sigma(b) = 1 / (1 + e^-b)      transconductance (mu)
 //                2*sigma(b) = 10^(-GR/20)       -> GR dB = -20 log10(2 sigma)
-//            i.e. the audio passes through the very tube whose bias sets the
-//            gain (no separate VCA).  The grid-swing curvature k = kTubeKClassA
-//            (0.045) at GR = 0 relaxes to kTubeK (0.025) as the tube is biased
-//            back (10^(-GR/10) blend), so the always-on GR = 0 Class-A texture
-//            carries a rich even-order (2nd-harmonic) tube warmth: H2 0.05 % @
-//            -24 dBFS, 0.20 % @ -12 dBFS, 0.40 % @ -6 dBFS (1 kHz, STD);
-//        (c) Javry Class-A glue shaper: an asymmetric C^3-continuous smooth-
-//            knee 6-harmonic soft saturator (value, slope, curvature and jerk
-//            continuous at both knee ends, bounded, monotonic, no hard clip).
-//            Drive = 10^((g0 + (1+beta)*GR)/20) (level-proportional and rising
-//            with the tube bias), capped by the peak-equivalent level so the
-//            knee never hard-limits:  H2 > H3 > H4 > H5 > H6, 7th+ suppressed.
-//            STD  (5670 pair)  : g0 3.0 dB, beta 0.28, knee ceiling P 2.05
-//            T-BAR (6BA6 x 4)  : g0 3.2 dB, beta 0.30, knee ceiling P 1.85,
-//                                more symmetric knee (more odd bite);
-//        (d) output nickel stacked-core transformer (same flux + hysteresis +
-//            HF loss shelf model, lighter);
+//            At GR = 0 the grid-swing curvature k = kTubeKClassA (0.045) keeps
+//            the always-on Class-A even-order warmth: H2 0.05 % @ -24 dBFS,
+//            0.20 % @ -12 dBFS, 0.40 % @ -6 dBFS (1 kHz, STD);
+//        (c) Javry Class-A glue shaper: asymmetric C^3-continuous smooth-knee
+//            6-harmonic soft saturator, H2 > H3 > H4 > H5 > H6, 7th+ suppressed;
+//            STD (5670 pair) / T-BAR (6BA6 x 4) families diverge above 6 dB GR;
+//        (d) output nickel stacked-core transformer (lighter);
 //        (e) 2.5 Hz TPT DC blocker.
-//   3. Feedback side-chain detector (per channel):
-//        12AL5 full-wave soft rectifier (contact potential 0.01 + thermal
-//        knee), fast RMS power (tau 2 ms) -> smoothed level power (tau 6 ms,
-//        removes the 2f rectifier ripple) -> dB, calibrated so a sine of
-//        amplitude A reads 20*log10(A/sqrt(2)) dBFS.
+//   3. Feedback side-chain detector (per M/S channel):
+//        12AL5 full-wave soft rectifier (contact potential 0.01 + thermal knee),
+//        fast RMS power (tau 2 ms) -> smoothed level power (tau 6 ms) -> dB,
+//        calibrated so a sine reads 20*log10(A/sqrt(2)) dBFS.
 //        optional 100 Hz 2nd-order Butterworth HP SC (-3.01 dB at 100 Hz,
 //        -12.3 dB at 50 Hz).
-//   4. Static control law (feedback: the detector sees the gain-reduced
-//      signal, so the ratio is self-regulating and variable):
+//   4. Static control law (feedback: the detector sees the gain-reduced signal):
 //        u = level dB above threshold
 //        COMPRESS : slope(u) = smoothstep(u/8) * (0.5 + 0.012 u)
 //                   -> soft knee, 1.54:1 at the knee, 1.66:1 deep
 //                      (GR 2.2 dB @ +10 dB, 5.3 dB @ +18 dB, 10.1 dB @ +30 dB)
-//        LIMIT    : slope(u) = smoothstep(u/2) * (3 + 10 (1 - e^(-u/3)))
-//                   -> sharp knee (GR 4.2 dB @ +6 dB): 4:1 at the knee,
-//                      STD   4:1 -> ~9:1   (GR 7.7 @ +10, 14.6 @ +18, 25.2 @ +30)
-//                      T-BAR 4:1 -> ~19:1  (GR 7.7 @ +10, 15.0 @ +18, 26.3 @ +30,
-//                                           27:1 over the deepest 24-40 dB span)
 //        tube shaping T(d) (identical for d <= 6 dB requested GR, diverging above):
 //            STD  : 6 + 0.55 e + 0.45*12*(1 - e^(-e/12)),  e = d - 6
 //            T-BAR: 6 + 2.40 e - 1.40*18*(1 - e^(-e/18))
-//            => identical while GR <= 6 dB; above, T-BAR presses clearly
-//               harder (at +40 dB over: +1.9 dB GR) and carries more odd bite.
 //        GR is capped at 40 dB.
-//   5. Timing: ATTACK 25..70 ms continuous, RECOVERY 5 steps
-//        0.2 / 0.4 / 0.6 / 4 / 8 s.
-//      The GR state (bias) is smoothed in dB with
-//          tau_eff = tau * (1 + slope(u*)),   u* = u - (target - GR)/(1 + slope(u))
-//      (loop-gain compensation at the estimated equilibrium u*), so the closed
-//      loop GR time constant follows the knob value in every mode and ratio.
-//      Measured: COMPRESS attack 21 / 36 / 66 ms for 25 / 40 / 70 ms knobs,
-//      LIMIT 16 / 60 ms; RECOVERY 0.215 / 0.415 / 0.615 / 4.015 / 8.015 s.
-//   6. Program: DUAL INPUT (0..+12 dB input drive), THRESHOLD L/R,
-//      ATTACK L/R, RECOVERY L/R, OUTPUT L/R (-12..+24 dB makeup),
-//      DRY/WET mix.  Switches: COMPRESS/LIMIT, L-R/M-S, HP SC, LINK,
-//      STD/T-BAR, BYPASS (hard-wire, bit-exact delayed dry), AUTO GAIN.
-//      LINK on: shared detector (u = max(uL,uR) with per-channel threshold)
-//      and shared GR; off: completely independent channels.
-//      M-S: L controls act on Mid (M=(L+R)/2), R controls on Side (S=(L-R)/2),
-//      decoded L = M+S, R = M-S.
-//   7. AUTO GAIN (ISO 226 equal-loudness): the ISO 226 average sensitivity
-//      weighting filter (20 Hz - 10 kHz) measures weighted power of the dry
-//      input and of the wet signal (before makeup); a slow servo (tau 2 s,
-//      clamped -12..+12 dB, gated below -70 dBFS) restores the ISO-226
-//      weighted loudness lost by the gain reduction, so the OUTPUT knob is
-//      the only level control.  Off by default (classic compressor balance).
-//   8. Micro analog tolerance: channel output gain +0.03 / -0.03 dB; exactly
-//      0 in bypass (hard wire).
-//   9. Safety: NaN/Inf/denormal guards everywhere, GR bounded, latency
-//      reported exactly (224 / 192 / 128 / 0 host samples at 8x/4x/2x/1x),
-//      processBlock performs no allocation and takes no locks.
+//   5. Timing: ATTACK 25..70 ms continuous (Mid / Side), RECOVERY 5 steps
+//        0.2 / 0.4 / 0.6 / 4 / 8 s (Mid / Side); LINK on uses the Mid timing.
+//   6. Parameters: DUAL INPUT (0..+12 dB), MID THRESHOLD / ATTACK / RECOVERY /
+//      OUTPUT, SIDE THRESHOLD / ATTACK / RECOVERY / OUTPUT (-12..+24 dB),
+//      DRY / WET; switches LINK, HP SC - 100 Hz, STD / T-BAR, BYPASS
+//      (hard-wire, bit-exact delayed dry).
+//      LINK on: shared detector (u = max(uMid, uSide)) and shared GR;
+//      off: Mid and Side compress completely independently.
+//   7. Micro analog tolerance in the M/S domain: Mid output +0.03 dB,
+//      Side output -0.03 dB; exactly 0 in bypass (hard wire).
+//   8. Safety: NaN/Inf/denormal guards, GR bounded, latency reported exactly
+//      (224 / 192 / 128 / 0 host samples at 8x/4x/2x/1x), processBlock
+//      performs no allocation and takes no locks.
 //==============================================================================
 
 #include <algorithm>
@@ -221,148 +200,6 @@ namespace jvm
     };
 
     //==========================================================================
-    //  ISO 226 Equal-Loudness weighting filter (loudness side-chain only)
-    //
-    //  Magnitude response = average sensitivity curve of ISO 226:2003 at
-    //  60/70/80 phon (relative to 1 kHz = 0 dB), 20 Hz - 10 kHz.
-    //  6-section RBJ cookbook cascade, fitted over 29 third-octave bands:
-    //  rms 0.41 dB at 44.1/48 kHz, normalised to exactly 0.00 dB at 1 kHz.
-    //==========================================================================
-    class Iso226Weighting
-    {
-    public:
-        static constexpr int kNumSections = 6;
-
-        static Biquad rbjHighPass (double fc, double Q, double fs) noexcept
-        {
-            fc = std::min (fc, 0.45 * fs);
-            const double w = 2.0 * kPi * fc / fs;
-            const double cs = std::cos (w), sn = std::sin (w), al = sn / (2.0 * Q);
-            Biquad q;
-            const double a0 = 1.0 + al;
-            q.b0 = ((1.0 + cs) * 0.5) / a0;
-            q.b1 = -(1.0 + cs) / a0;
-            q.b2 = ((1.0 + cs) * 0.5) / a0;
-            q.a1 = (-2.0 * cs) / a0;
-            q.a2 = (1.0 - al) / a0;
-            return q;
-        }
-
-        static Biquad rbjLowPass (double fc, double Q, double fs) noexcept
-        {
-            fc = std::min (fc, 0.45 * fs);
-            const double w = 2.0 * kPi * fc / fs;
-            const double cs = std::cos (w), sn = std::sin (w), al = sn / (2.0 * Q);
-            Biquad q;
-            const double a0 = 1.0 + al;
-            q.b0 = ((1.0 - cs) * 0.5) / a0;
-            q.b1 = (1.0 - cs) / a0;
-            q.b2 = ((1.0 - cs) * 0.5) / a0;
-            q.a1 = (-2.0 * cs) / a0;
-            q.a2 = (1.0 - al) / a0;
-            return q;
-        }
-
-        static Biquad rbjPeaking (double fc, double gainDb, double Q, double fs) noexcept
-        {
-            fc = std::min (fc, 0.45 * fs);
-            const double w = 2.0 * kPi * fc / fs;
-            const double cs = std::cos (w), sn = std::sin (w);
-            const double A = std::pow (10.0, gainDb / 40.0);
-            const double al = sn / (2.0 * Q);
-            Biquad q;
-            const double a0 = 1.0 + al / A;
-            q.b0 = (1.0 + al * A) / a0;
-            q.b1 = (-2.0 * cs) / a0;
-            q.b2 = (1.0 - al * A) / a0;
-            q.a1 = (-2.0 * cs) / a0;
-            q.a2 = (1.0 - al / A) / a0;
-            return q;
-        }
-
-        static Biquad rbjLowShelf (double fc, double gainDb, double Q, double fs) noexcept
-        {
-            fc = std::min (fc, 0.45 * fs);
-            const double w = 2.0 * kPi * fc / fs;
-            const double cs = std::cos (w), sn = std::sin (w);
-            const double A = std::pow (10.0, gainDb / 40.0);
-            const double al = sn / (2.0 * Q);
-            const double sa = 2.0 * std::sqrt (A) * al;
-            Biquad q;
-            const double a0 = (A + 1.0) + (A - 1.0) * cs + sa;
-            q.b0 = A * ((A + 1.0) - (A - 1.0) * cs + sa) / a0;
-            q.b1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * cs) / a0;
-            q.b2 = A * ((A + 1.0) - (A - 1.0) * cs - sa) / a0;
-            q.a1 = -2.0 * ((A - 1.0) + (A + 1.0) * cs) / a0;
-            q.a2 = ((A + 1.0) + (A - 1.0) * cs - sa) / a0;
-            return q;
-        }
-
-        static Biquad rbjHighShelf (double fc, double gainDb, double Q, double fs) noexcept
-        {
-            fc = std::min (fc, 0.45 * fs);
-            const double w = 2.0 * kPi * fc / fs;
-            const double cs = std::cos (w), sn = std::sin (w);
-            const double A = std::pow (10.0, gainDb / 40.0);
-            const double al = sn / (2.0 * Q);
-            const double sa = 2.0 * std::sqrt (A) * al;
-            Biquad q;
-            const double a0 = (A + 1.0) - (A - 1.0) * cs + sa;
-            q.b0 = A * ((A + 1.0) + (A - 1.0) * cs + sa) / a0;
-            q.b1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cs) / a0;
-            q.b2 = A * ((A + 1.0) + (A - 1.0) * cs - sa) / a0;
-            q.a1 = 2.0 * ((A - 1.0) - (A + 1.0) * cs) / a0;
-            q.a2 = ((A + 1.0) - (A - 1.0) * cs - sa) / a0;
-            return q;
-        }
-
-        void setup (double sampleRate) noexcept
-        {
-            fs = (sampleRate > 0.0) ? sampleRate : 48000.0;
-
-            s[0] = rbjHighPass  (  50.77616, 0.70449, fs);
-            s[1] = rbjLowShelf  ( 108.58202, -29.10782, 0.47752, fs);
-            s[2] = rbjPeaking   (1563.63158,  -6.90110, 1.48044, fs);
-            s[3] = rbjPeaking   (3681.83818, +14.86684, 0.41370, fs);
-            s[4] = rbjLowPass   (4100.97529, 0.24671, fs);
-            s[5] = rbjHighShelf (9062.06313,  +2.35913, 2.00484, fs);
-
-            double db1k = 0.0;
-            for (int i = 0; i < kNumSections; ++i)
-                db1k += s[i].magnitudeDb (1000.0, fs);
-            const double lin = dbToLin (-db1k);
-            s[0].b0 *= lin; s[0].b1 *= lin; s[0].b2 *= lin;
-
-            reset();
-        }
-
-        void reset() noexcept
-        {
-            for (auto& q : s)
-                q.reset();
-        }
-
-        inline double process (double x) noexcept
-        {
-            for (int i = 0; i < kNumSections; ++i)
-                x = s[i].process (x);
-            return x;
-        }
-
-        double magnitudeDb (double f) const noexcept
-        {
-            double sum = 0.0;
-            for (int i = 0; i < kNumSections; ++i)
-                sum += s[i].magnitudeDb (f, fs);
-            return sum;
-        }
-
-    private:
-        double fs = 48000.0;
-        std::array<Biquad, kNumSections> s {};
-    };
-
-    //==========================================================================
     //  Parameter block
     //==========================================================================
     constexpr int kNumRecoverySteps = 5;
@@ -380,13 +217,12 @@ namespace jvm
         double outputL     = 0.0;    // -12 .. +24 dB makeup
         double outputR     = 0.0;
         double mix         = 1.0;    // 0 .. 1 (dry / wet)
-        bool   limit       = false;  // false = COMPRESS, true = LIMIT
-        bool   midSide     = false;  // false = L-R, true = M-S
         bool   hpSidechain = false;  // 100 Hz -3 dB high-pass in the side-chain
-        bool   link        = true;   // stereo link
+        bool   link        = true;   // stereo link (Mid + Side shared GR)
         bool   bypass      = false;  // hard-wire bypass (bit-exact delayed dry)
         bool   tbar        = false;  // false = STD (5670), true = T-BAR (6BA6 x4)
-        bool   autoGain    = false;  // ISO 226 equal-loudness auto makeup
+        // v1.1: M-S matrix and COMPRESS mode are always active (no switches),
+        // AUTO GAIN removed.
     };
 
     //==========================================================================
@@ -577,11 +413,7 @@ namespace jvm
         // ---- parameter smoothing ---------------------------------------------
         static constexpr double kParamTauSec   = 0.020;
         static constexpr double kMeterTauSec   = 0.09;   // VU needle (2-pole)
-        static constexpr double kServoPowerTau = 0.50;
-        static constexpr double kServoTauSec   = 2.00;
-        static constexpr double kServoGate     = 1.0e-7; // dry power gate (-70 dBFS)
-        static constexpr double kServoMin      = 0.25;   // -12 dB
-        static constexpr double kServoMax      = 4.0;    // +12 dB
+        static constexpr double kMeterZeroDb   = 2.0e-3; // needle snaps to exact 0 below this (GR meters)
 
         // ---- channel output gain tolerance -----------------------------------
         static constexpr double kTolGainDb[kMaxChannels] = { +0.03, -0.03 };
@@ -676,13 +508,6 @@ namespace jvm
                 }
             }
 
-            // ---- ISO 226 weighting (host rate) ---------------------------------
-            for (int ch = 0; ch < kMaxChannels; ++ch)
-            {
-                weightDry[ch].setup (hostFs);
-                weightWet[ch].setup (hostFs);
-            }
-
             // ---- latency reported to the DAW (host samples) --------------------
             latencyHostSamples = (stages == 3) ? 224 : (stages == 2) ? 192 : (stages == 1) ? 128 : 0;
 
@@ -715,8 +540,6 @@ namespace jvm
                     upState[ch][s].reset();
                     downState[ch][s].reset();
                 }
-                weightDry[ch].reset();
-                weightWet[ch].reset();
                 for (auto& d : dryDelay[ch])   d = 0.0;
                 for (auto& d : dryBuf[ch])     d = 0.0;
                 for (auto& d : wetLR[ch])      d = 0.0;
@@ -725,8 +548,6 @@ namespace jvm
                 grAtomic[ch].store (0.0f, std::memory_order_relaxed);
                 meterAtomic[ch].store (0.0f, std::memory_order_relaxed);
             }
-            pDry = 0.0; pWet = 0.0;
-            servoGain = 1.0; servoApplied = 1.0;
             paramInit = false;
             curDualInputDb = 0.0; curThreshold[0] = curThreshold[1] = -20.0;
             curAttack[0] = curAttack[1] = 40.0;
@@ -734,7 +555,6 @@ namespace jvm
             curMix = 1.0;
             wasBypassed = false;
             grShared = 0.0;
-            lastServoGain = 1.0;
         }
 
         //----------------------------------------------------------------------
@@ -750,13 +570,10 @@ namespace jvm
             target.outputL     = clampd (p.outputL, -12.0, 24.0);
             target.outputR     = clampd (p.outputR, -12.0, 24.0);
             target.mix         = clampd (p.mix, 0.0, 1.0);
-            target.limit       = p.limit;
-            target.midSide     = p.midSide;
             target.hpSidechain = p.hpSidechain;
             target.link        = p.link;
             target.bypass      = p.bypass;
             target.tbar        = p.tbar;
-            target.autoGain    = p.autoGain;
         }
 
         bool   isPrepared()             const noexcept { return prepared; }
@@ -779,7 +596,6 @@ namespace jvm
         /** Detector level (dBFS RMS) of the last control tick - diagnostics/tests. */
         double getDetectorLevelDb (int ch) const noexcept { return chState[std::clamp (ch, 0, 1)].detLvlDb; }
         double getGainReductionSmoothedDb (int ch) const noexcept { return chState[std::clamp (ch, 0, 1)].grDb; }
-        double getServoGainDb() const noexcept { return linToDb (lastServoGain); }
         double getDetectorCalDb() const noexcept { return detCalDb; }
 
         //----------------------------------------------------------------------
@@ -804,42 +620,37 @@ namespace jvm
         //----------------------------------------------------------------------
         void buildTables() noexcept
         {
-            for (int mode = 0; mode < 2; ++mode)
+            // v1.1 COMPRESS only: one soft-knee curve per tube family (STD / T-BAR)
+            std::vector<double> d ((size_t) kTableN, 0.0);
+            for (int i = 1; i < kTableN; ++i)
             {
-                std::vector<double> d ((size_t) kTableN, 0.0);
-                for (int i = 1; i < kTableN; ++i)
-                {
-                    const double um = ((double) i - 0.5) * kTableStep;
-                    const double s  = idealSlope (mode, um);
-                    d[(size_t) i] = d[(size_t) i - 1] + s * kTableStep;
-                }
+                const double um = ((double) i - 0.5) * kTableStep;
+                d[(size_t) i] = d[(size_t) i - 1] + idealSlope (um) * kTableStep;
+            }
 
-                for (int tube = 0; tube < 2; ++tube)
+            for (int tube = 0; tube < 2; ++tube)
+            {
+                grTable[tube].resize ((size_t) kTableN);
+                slTable[tube].resize ((size_t) kTableN);
+                for (int i = 0; i < kTableN; ++i)
+                    grTable[tube][(size_t) i] = std::min (kGrMaxDb, tubeShape (tube, d[(size_t) i]));
+                for (int i = 0; i < kTableN; ++i)
                 {
-                    grTable[mode][tube].resize ((size_t) kTableN);
-                    slTable[mode][tube].resize ((size_t) kTableN);
-                    for (int i = 0; i < kTableN; ++i)
-                        grTable[mode][tube][(size_t) i] = std::min (kGrMaxDb, tubeShape (tube, d[(size_t) i]));
-                    for (int i = 0; i < kTableN; ++i)
-                    {
-                        const int i0 = std::max (0, i - 1);
-                        const int i1 = std::min (kTableN - 1, i + 1);
-                        const double dv = (double) (i1 - i0) * kTableStep;
-                        slTable[mode][tube][(size_t) i]
-                            = std::max (0.0, (grTable[mode][tube][(size_t) i1] - grTable[mode][tube][(size_t) i0]) / dv);
-                    }
+                    const int i0 = std::max (0, i - 1);
+                    const int i1 = std::min (kTableN - 1, i + 1);
+                    const double dv = (double) (i1 - i0) * kTableStep;
+                    slTable[tube][(size_t) i]
+                        = std::max (0.0, (grTable[tube][(size_t) i1] - grTable[tube][(size_t) i0]) / dv);
                 }
             }
         }
 
-        static double idealSlope (int mode, double u) noexcept
+        static double idealSlope (double u) noexcept
         {
             if (u <= 0.0)
                 return 0.0;
-            if (mode == 0)   // COMPRESS: soft knee 8 dB, ~1.5:1 then variable rising
-                return smoothstep01 (u / 8.0) * (0.5 + 0.012 * u);
-            // LIMIT: sharp knee 2 dB, 4:1 rising to ~13:1 (reference tube)
-            return smoothstep01 (u / 2.0) * (3.0 + 10.0 * (1.0 - std::exp (-u / 3.0)));
+            // COMPRESS: soft knee 8 dB, ~1.5:1 then variable ratio rising with level
+            return smoothstep01 (u / 8.0) * (0.5 + 0.012 * u);
         }
 
         static double tubeShape (int tube, double d) noexcept
@@ -878,6 +689,11 @@ namespace jvm
         inline double diodeRect (double s) const noexcept
         {
             const double a = std::abs (s);
+            // silence gate (-80 dBFS peak): a truly silent input must read exactly 0,
+            // not the 12AL5 contact-potential residual (so the GR meters rest at 0.000 dB
+            // even with the threshold all the way down at -40 dBFS)
+            if (a < 1.0e-4)
+                return 0.0;
             // 12AL5 full-wave vacuum diode: soft conduction above the contact potential
             return softplus ((a - kDiodeVf) * kDiodeSharp) / kDiodeSharp;
         }
@@ -991,7 +807,7 @@ namespace jvm
             curOutput[1]    += (target.outputR - curOutput[1]) * aP;
             curMix          += (target.mix - curMix) * aP;
 
-            // ---- hard-wire BYPASS: bit-exact delayed dry -----------------------
+            // ---- hard-wire BYPASS: bit-exact delayed dry (M/S meters = 0) -------
             if (target.bypass)
             {
                 if (! wasBypassed)
@@ -1041,12 +857,9 @@ namespace jvm
             }
             wasBypassed = false;
 
-            const bool midSide   = target.midSide;
-            const bool limitMode = target.limit;
             const bool tbar      = target.tbar;
             const bool linkOn    = target.link;
             const bool hpSc      = target.hpSidechain;
-            const int  modeIdx   = limitMode ? 1 : 0;
             const int  tubeIdx   = tbar ? 1 : 0;
 
             const double driveLin = dbToLin (curDualInputDb);
@@ -1065,14 +878,12 @@ namespace jvm
             for (int ch = chCount; ch < kMaxChannels; ++ch)
                 std::fill (inLR[ch].begin(), inLR[ch].begin() + n, 0.0);
 
-            // dry delay (aligns the dry path with the oversampling latency) + weighted dry power
-            double sumDry = 0.0;
+            // dry delay (aligns the dry path with the oversampling latency)
             for (int ch = 0; ch < chCount; ++ch)
             {
                 double* ring = dryDelay[ch].data();
                 int pos = dryDelayPos[ch];
                 double* dry = dryBuf[ch].data();
-                Iso226Weighting& wd = weightDry[ch];
                 for (int i = 0; i < n; ++i)
                 {
                     const double dv = inLR[ch][(size_t) i];
@@ -1084,14 +895,12 @@ namespace jvm
                         pos = (pos + 1 == dryDelayLen) ? 0 : (pos + 1);
                     }
                     dry[i] = dly;
-                    const double w = wd.process (dly);
-                    sumDry += w * w;
                 }
                 dryDelayPos[ch] = pos;
             }
 
-            // M-S encode (in place on the processing-domain inputs)
-            if (midSide && chCount == 2)
+            // Dedicated M-S encode (v1.1): Left path = Mid = (L+R)/2, Right path = Side = (L-R)/2
+            if (chCount == 2)
             {
                 double* l = inLR[0].data();
                 double* r = inLR[1].data();
@@ -1143,7 +952,7 @@ namespace jvm
 
             // pre-compute the per-tick control constants for the initial state
             for (int ch = 0; ch < chCount; ++ch)
-                updateControlTick (ch, modeIdx, tubeIdx, linkOn, chCount, tbar);
+                updateControlTick (ch, tubeIdx, linkOn, chCount, tbar);
 
             // ---- internal-rate chain: audio + feedback detector + control loop ----
             // (per-channel grid-swing curvature ctrlK: see updateControlTick)
@@ -1216,15 +1025,15 @@ namespace jvm
                             uCommon = u;
                     }
 
-                    auto lookup = [this, modeIdx, tubeIdx] (double u, double& grOut, double& slOut) noexcept
+                    auto lookup = [this, tubeIdx] (double u, double& grOut, double& slOut) noexcept
                     {
                         if (u <= 0.0) { grOut = 0.0; slOut = 0.0; return; }
                         const double x = std::min (u, kTableUmax) / kTableStep;
                         int idx = (int) x;
                         if (idx >= kTableN - 1) idx = kTableN - 2;
                         const double f = x - (double) idx;
-                        const auto& gt = grTable[modeIdx][tubeIdx];
-                        const auto& st = slTable[modeIdx][tubeIdx];
+                        const auto& gt = grTable[tubeIdx];
+                        const auto& st = slTable[tubeIdx];
                         grOut = gt[(size_t) idx] + (gt[(size_t) idx + 1] - gt[(size_t) idx]) * f;
                         slOut = st[(size_t) idx] + (st[(size_t) idx + 1] - st[(size_t) idx]) * f;
                     };
@@ -1252,6 +1061,8 @@ namespace jvm
                         const double coef = 1.0 - std::exp (-dtCtrl / std::max (1.0e-8, tauEff));
                         const double grNew = grShared + (tgt - grShared) * coef;
                         grShared = std::isfinite (grNew) ? clampd (grNew, 0.0, kGrMaxDb) : 0.0;
+                        if (tgt <= 0.0 && grShared < 1.0e-4)
+                            grShared = 0.0;          // released into silence / below threshold -> exact 0 GR
                         for (int ch = 0; ch < chCount; ++ch)
                         {
                             chState[ch].grDb = grShared;
@@ -1284,6 +1095,8 @@ namespace jvm
                             const double coef = 1.0 - std::exp (-dtCtrl / std::max (1.0e-8, tauEff));
                             const double grNew = cs.grDb + (tgt - cs.grDb) * coef;
                             cs.grDb = std::isfinite (grNew) ? clampd (grNew, 0.0, kGrMaxDb) : 0.0;
+                            if (tgt <= 0.0 && cs.grDb < 1.0e-4)
+                                cs.grDb = 0.0;       // released into silence / below threshold -> exact 0 GR
                             grAtomic[ch].store ((float) cs.grDb, std::memory_order_release);
                             updateMeter (ch, dtCtrl);
                         }
@@ -1291,7 +1104,7 @@ namespace jvm
 
                     // refresh the per-channel control-tick constants for the next block
                     for (int ch = 0; ch < chCount; ++ch)
-                        updateControlTick (ch, modeIdx, tubeIdx, linkOn, chCount, tbar);
+                        updateControlTick (ch, tubeIdx, linkOn, chCount, tbar);
                 }
             }
 
@@ -1326,10 +1139,10 @@ namespace jvm
                     w[i] *= g;
             }
 
-            // ---- decode M-S -> L/R (or copy) --------------------------------------
+            // ---- M-S decode: L = Mid + Side, R = Mid - Side (mono passes through) --
             for (int i = 0; i < n; ++i)
             {
-                if (midSide && chCount == 2)
+                if (chCount == 2)
                 {
                     const double m = wetPtr[0][i];
                     const double s = wetPtr[1][i];
@@ -1344,57 +1157,19 @@ namespace jvm
                 }
             }
 
-            // ---- ISO 226 weighted wet power (before the auto-gain servo) ----------
-            double sumWet = 0.0;
-            for (int ch = 0; ch < chCount; ++ch)
-            {
-                Iso226Weighting& ww = weightWet[ch];
-                const double* wl = wetLR[ch].data();
-                for (int i = 0; i < n; ++i)
-                {
-                    const double w = ww.process (wl[i]);
-                    sumWet += w * w;
-                }
-            }
-
-            // ---- AUTO GAIN (ISO 226 equal-loudness) servo --------------------------
-            {
-                const double normPower = 1.0 / ((double) std::max (1, n) * (double) std::max (1, chCount));
-                const double pD = sumDry * normPower;
-                const double pW = sumWet * normPower;
-                const double aPw = 1.0 - std::exp (-dt / kServoPowerTau);
-                pDry += (pD - pDry) * aPw;
-                pWet += (pW - pWet) * aPw;
-
-                double tgt = 1.0;
-                if (target.autoGain && pDry > kServoGate)
-                    tgt = clampd (std::sqrt ((pDry + 1.0e-20) / (pWet + 1.0e-20)), kServoMin, kServoMax);
-
-                const double aS = 1.0 - std::exp (-dt / kServoTauSec);
-                const double gs = servoGain + (tgt - servoGain) * aS;
-                servoGain = std::isfinite (gs) ? gs : 1.0;
-            }
-
-            // ---- final mix: out = (1-mix)*dry + mix*wet*servo ----------------------
+            // ---- final mix: out = (1-mix)*dry + mix*wet (no auto gain) ------------
             const double mix = curMix;
             for (int ch = 0; ch < chCount; ++ch)
             {
-                double* wet = wetLR[ch].data();
+                const double* wet = wetLR[ch].data();
                 const double* dry = dryBuf[ch].data();
                 float* io = channelData[ch];
-                const double g0 = servoApplied;
-                const double g1 = servoGain;
-                const double invN = (n > 1) ? 1.0 / (double) (n - 1) : 0.0;
                 for (int i = 0; i < n; ++i)
                 {
-                    const double g = g0 + (g1 - g0) * ((double) i * invN);
-                    const double wv = wet[i] * g;
-                    const double out = dry[i] * (1.0 - mix) + wv * mix;
+                    const double out = dry[i] * (1.0 - mix) + wet[i] * mix;
                     io[offset + i] = std::isfinite (out) ? (float) out : 0.0f;
                 }
             }
-            servoApplied = servoGain;
-            lastServoGain = servoGain;
 
             // channels beyond the processed count: silence
             for (int ch = chCount; ch < kMaxChannels; ++ch)
@@ -1405,7 +1180,7 @@ namespace jvm
 
         //----------------------------------------------------------------------
         /** Refreshes the per-control-tick constants of one channel from grDb. */
-        inline void updateControlTick (int ch, int /*modeIdx*/, int /*tubeIdx*/,
+        inline void updateControlTick (int ch, int /*tubeIdx*/,
                                        bool /*linkOn*/, int /*chCount*/, bool tbar) noexcept
         {
             ChannelState& cs = chState[ch];
@@ -1429,6 +1204,13 @@ namespace jvm
             ChannelState& cs = chState[ch];
             cs.meter1 += (cs.grDb - cs.meter1) * meterCoef;
             cs.meter2 += (cs.meter1 - cs.meter2) * meterCoef;
+            // pure GR meter: once the release has decayed (or with no GR at all) the
+            // needle reads exactly 0.000 dB
+            if (cs.grDb <= 0.0 && cs.meter2 < kMeterZeroDb)
+            {
+                cs.meter1 = 0.0;
+                cs.meter2 = 0.0;
+            }
             meterAtomic[ch].store ((float) cs.meter2, std::memory_order_release);
             (void) dtCtrl;
         }
@@ -1450,14 +1232,13 @@ namespace jvm
         double   fastCoef = 0.0, lvlCoef = 0.0, normCoef1 = 0.0, normCoef2 = 0.0, meterCoef = 0.0;
         double   detCalDb = 0.0;
 
-        // static GR tables (mode: 0 = COMPRESS, 1 = LIMIT; tube: 0 = STD, 1 = T-BAR)
-        std::vector<double> grTable[2][2];
-        std::vector<double> slTable[2][2];
+        // static COMPRESS GR tables (tube: 0 = STD, 1 = T-BAR)
+        std::vector<double> grTable[2];
+        std::vector<double> slTable[2];
 
         ChannelState   chState[kMaxChannels];
         UpStageState   upState[kMaxChannels][kMaxStages];
         DownStageState downState[kMaxChannels][kMaxStages];
-        Iso226Weighting weightDry[kMaxChannels], weightWet[kMaxChannels];
 
         std::vector<double> scratchA[kMaxChannels], scratchB[kMaxChannels];
         std::vector<double> dryDelay[kMaxChannels];
@@ -1475,10 +1256,6 @@ namespace jvm
         bool   paramInit = false;
         bool   wasBypassed = false;
         double grShared = 0.0;
-
-        // auto-gain servo
-        double pDry = 0.0, pWet = 0.0;
-        double servoGain = 1.0, servoApplied = 1.0, lastServoGain = 1.0;
 
         // lock-free publication to the editor
         std::atomic<float> grAtomic[kMaxChannels];

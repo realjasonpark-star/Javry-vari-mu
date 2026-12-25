@@ -39,6 +39,8 @@ JavryVariMuAudioProcessorEditor::KnobSlider::KnobSlider (bool discreteKnob)
 
 void JavryVariMuAudioProcessorEditor::KnobSlider::paint (juce::Graphics& g)
 {
+    // CNC knob body is in the background photo; draw only the engraved silver
+    // pointer (soft shadow + dark keyline + inlaid bright core + centre boss).
     const float k = (float) getWidth() / kKnobBox;          // design px -> local px
     const juce::Point<float> centre = getLocalBounds().toFloat().getCentre();
 
@@ -55,17 +57,46 @@ void JavryVariMuAudioProcessorEditor::KnobSlider::paint (juce::Graphics& g)
     const juce::Point<float> a (centre.x + dx * kPtrR0 * k, centre.y + dy * kPtrR0 * k);
     const juce::Point<float> b (centre.x + dx * kPtrR1 * k, centre.y + dy * kPtrR1 * k);
 
-    // soft shadow
-    g.setColour (juce::Colour::fromRGBA (4, 4, 12, 170));
-    g.drawLine ({ a.translated (1.2f * k, 1.4f * k), b.translated (1.2f * k, 1.4f * k) }, kPtrW * k * 1.12f);
+    auto strokeLine = [k] (juce::Point<float> p0, juce::Point<float> p1, float widthDesign)
+    {
+        juce::Path line;
+        line.startNewSubPath (p0);
+        line.lineTo (p1);
+        juce::Path out;
+        juce::PathStrokeType (widthDesign * k, juce::PathStrokeType::curved,
+                              juce::PathStrokeType::rounded).createStrokedPath (out, line);
+        return out;
+    };
 
-    // warm ivory pointer
-    g.setColour (juce::Colour::fromRGBA (247, 244, 232, 255));
-    g.drawLine ({ a, b }, kPtrW * k);
+    // soft cast shadow under the engraved pointer
+    {
+        const juce::Path shPath = strokeLine (a.translated (1.2f * k, 1.6f * k),
+                                              b.translated (1.2f * k, 1.6f * k), kPtrW + 0.6f);
+        const juce::DropShadow shadow (juce::Colour::fromRGBA (5, 6, 11, 150),
+                                       juce::jmax (1, juce::roundToInt (2.2f * k)),
+                                       juce::Point<int> (juce::roundToInt (1.2f * k),
+                                                         juce::roundToInt (1.6f * k)));
+        shadow.drawForPath (g, shPath);
+    }
 
-    // hub dot
-    g.setColour (juce::Colour::fromRGBA (240, 236, 224, 255));
-    g.fillEllipse (juce::Rectangle<float> (4.8f * k, 4.8f * k).withCentre (centre));
+    // dark keyline around the inlaid silver line
+    g.setColour (juce::Colour::fromRGBA (22, 24, 32, 215));
+    g.fillPath (strokeLine (a, b, kPtrW + 1.9f));
+
+    // bright silver core
+    g.setColour (juce::Colour::fromRGBA (232, 235, 243, 255));
+    g.fillPath (strokeLine (a, b, kPtrW));
+
+    // inner white highlight (slightly upper-left of the core)
+    g.setColour (juce::Colour::fromRGBA (255, 255, 255, 240));
+    g.fillPath (strokeLine (a.translated (-0.35f * k, -0.5f * k),
+                            b.translated (-0.35f * k, -0.5f * k), kPtrW * 0.52f));
+
+    // centre boss
+    g.setColour (juce::Colour::fromRGBA (250, 250, 252, 255));
+    g.fillEllipse (juce::Rectangle<float> (6.0f * k, 6.0f * k).withCentre (centre));
+    g.setColour (juce::Colour::fromRGBA (188, 192, 204, 255));
+    g.fillEllipse (juce::Rectangle<float> (2.7f * k, 2.7f * k).withCentre (centre));
 }
 
 //==============================================================================
@@ -96,61 +127,72 @@ void JavryVariMuAudioProcessorEditor::ToggleLever::paintButton (juce::Graphics& 
     const float rr = kBallR * k;
     const juce::Rectangle<float> ball (bx - rr, by - rr, 2.0f * rr, 2.0f * rr);
 
-    // cast shadow
-    g.setColour (juce::Colour::fromRGBA (2, 2, 8, 170));
-    g.fillEllipse (ball.translated (0.8f * k, 1.4f * k));
-
-    // chrome sphere (radial gradient, highlight upper-left)
+    // soft cast shadow on the plate
     {
-        juce::ColourGradient cg (juce::Colour::fromRGBA (244, 246, 254, 255),
-                                 bx - 0.34f * rr, by - 0.38f * rr,
-                                 juce::Colour::fromRGBA (48, 50, 62, 255),
-                                 bx + 0.30f * rr, by + 0.48f * rr, true);
-        cg.addColour (0.42, juce::Colour::fromRGBA (176, 180, 194, 255));
-        cg.addColour (0.74, juce::Colour::fromRGBA (92, 94, 108, 255));
+        juce::Path ballPath;
+        ballPath.addEllipse (ball);
+        const juce::DropShadow shadow (juce::Colour::fromRGBA (2, 2, 8, 185),
+                                       juce::jmax (1, juce::roundToInt (2.4f * k)),
+                                       juce::Point<int> (juce::roundToInt (0.6f * k),
+                                                         juce::roundToInt (1.0f * k)));
+        shadow.drawForPath (g, ballPath);
+    }
+
+    // chrome sphere (radial gradient, highlight upper-left: matches the preview ball_patch)
+    {
+        juce::ColourGradient cg (juce::Colour::fromRGBA (247, 249, 255, 255),
+                                 bx - 0.32f * rr, by - 0.36f * rr,
+                                 juce::Colour::fromRGBA (42, 44, 58, 255),
+                                 bx + 0.34f * rr, by + 0.46f * rr, true);
+        cg.addColour (0.34, juce::Colour::fromRGBA (196, 200, 214, 255));
+        cg.addColour (0.68, juce::Colour::fromRGBA (104, 108, 124, 255));
         g.setGradientFill (cg);
         g.fillEllipse (ball);
     }
-    g.setColour (juce::Colour::fromRGBA (16, 16, 24, 190));
+    g.setColour (juce::Colour::fromRGBA (12, 13, 19, 200));
     g.drawEllipse (ball, 0.9f * k);
     // crisp specular dot
-    g.setColour (juce::Colours::white.withAlpha (0.85f));
-    g.fillEllipse (juce::Rectangle<float> (0.34f * rr, 0.30f * rr)
-                       .withCentre ({ bx - 0.34f * rr, by - 0.38f * rr }));
+    g.setColour (juce::Colours::white.withAlpha (0.88f));
+    g.fillEllipse (juce::Rectangle<float> (0.40f * rr, 0.34f * rr)
+                       .withCentre ({ bx - 0.32f * rr, by - 0.36f * rr }));
 
     // hover / press feedback: faint ring around the slot
     if (down || highlighted)
     {
         g.setColour (juce::Colour::fromRGBA (236, 228, 255, down ? 130 : 60));
-        g.drawRoundedRectangle (juce::Rectangle<float> (41.0f * k, 15.0f * k).withCentre ({ cx, sy }),
-                                7.5f * k, 1.1f * k);
+        g.drawRoundedRectangle (juce::Rectangle<float> (72.0f * k, 34.0f * k).withCentre ({ cx, sy }),
+                                13.0f * k, 1.2f * k);
     }
 
     // ---- LED ----------------------------------------------------------------------------
-    const float lr = 5.6f * k;
+    const float lr = kLedR * k;
     const juce::Rectangle<float> lens (cx - lr, ly - lr, 2.0f * lr, 2.0f * lr);
     if (on)
     {
-        // soft glow
-        juce::ColourGradient glow (led.withAlpha (0.62f), cx, ly, led.withAlpha (0.0f), cx + 14.0f * k, ly, true);
+        // soft glow (radius 17 design px, gaussian-like falloff)
+        const float gr = kLedGlowR * k;
+        juce::ColourGradient glow (led.withAlpha (0.62f), cx, ly, led.withAlpha (0.0f), cx + gr, ly, true);
         glow.addColour (0.45, led.withAlpha (0.30f));
         g.setGradientFill (glow);
-        g.fillEllipse (juce::Rectangle<float> (28.0f * k, 28.0f * k).withCentre ({ cx, ly }));
+        g.fillEllipse (juce::Rectangle<float> (2.0f * gr, 2.0f * gr).withCentre ({ cx, ly }));
 
-        g.setColour (led.darker (0.12f).withAlpha (1.0f));
+        g.setColour (juce::Colour::fromRGBA (juce::roundToInt (led.getRed() * 0.9f + 25.0f),
+                                             juce::roundToInt (led.getGreen() * 0.9f + 25.0f),
+                                             juce::roundToInt (led.getBlue() * 0.9f + 25.0f), 235));
         g.fillEllipse (lens);
-        g.setColour (juce::Colours::white.withAlpha (0.80f));
-        g.fillEllipse (juce::Rectangle<float> (2.8f * k, 2.4f * k)
-                           .withCentre ({ cx - 1.5f * k, ly - 1.6f * k }));
+        g.setColour (juce::Colours::white.withAlpha (215.0f / 255.0f));
+        g.fillEllipse (juce::Rectangle<float> (5.0f * k, 4.6f * k)
+                           .withCentre ({ cx - 1.9f * k, ly - 2.9f * k }));
     }
     else
     {
-        const juce::Colour dim = led.withSaturation (0.50f).withBrightness (0.32f);
-        g.setColour (dim.withAlpha (0.55f));
+        g.setColour (juce::Colour::fromRGBA (juce::roundToInt (led.getRed() * 0.22f + 20.0f),
+                                             juce::roundToInt (led.getGreen() * 0.22f + 20.0f),
+                                             juce::roundToInt (led.getBlue() * 0.22f + 20.0f), 130));
         g.fillEllipse (lens);
-        g.setColour (juce::Colours::white.withAlpha (0.30f));
-        g.fillEllipse (juce::Rectangle<float> (2.6f * k, 2.0f * k)
-                           .withCentre ({ cx - 1.4f * k, ly - 1.6f * k }));
+        g.setColour (juce::Colours::white.withAlpha (130.0f / 255.0f));
+        g.fillEllipse (juce::Rectangle<float> (5.0f * k, 4.6f * k)
+                           .withCentre ({ cx - 1.9f * k, ly - 2.9f * k }));
     }
 }
 
@@ -169,7 +211,7 @@ JavryVariMuAudioProcessorEditor::JavryVariMuAudioProcessorEditor (JavryVariMuAud
     const float recMin = 0.0f, recMax = 4.0f;
     for (int i = 0; i < 10; ++i)
     {
-        const KnobDef& kd = kKnobs[i];
+        const KnobDef& kd = kKnobs[(size_t) i];
         knobs[(size_t) i] = std::make_unique<KnobSlider> (kd.discrete);
         KnobSlider& ks = *knobs[(size_t) i];
 
@@ -200,7 +242,7 @@ JavryVariMuAudioProcessorEditor::JavryVariMuAudioProcessorEditor (JavryVariMuAud
             ks.setRange (0.0, 100.0, 0.1);
             ks.setDoubleClickReturnValue (true, 100.0);
         }
-        else  // output L / R
+        else  // Mid Output / Side Output
         {
             ks.setRange (-12.0, 24.0, 0.1);
             ks.setDoubleClickReturnValue (true, 0.0);
@@ -211,10 +253,10 @@ JavryVariMuAudioProcessorEditor::JavryVariMuAudioProcessorEditor (JavryVariMuAud
             apvts, kd.id, ks);
     }
 
-    // ---- seven toggles ------------------------------------------------------------------
-    for (int i = 0; i < 7; ++i)
+    // ---- four toggles ------------------------------------------------------------------
+    for (int i = 0; i < 4; ++i)
     {
-        const ToggleDef& td = kToggles[i];
+        const ToggleDef& td = kToggles[(size_t) i];
         const float slotLocal = (td.slotY - td.ledY) + kToggleLedTop;
         toggles[(size_t) i] = std::make_unique<ToggleLever> (td.id, juce::Colour (td.ledArgb), slotLocal);
         addAndMakeVisible (*toggles[(size_t) i]);
@@ -274,31 +316,31 @@ void JavryVariMuAudioProcessorEditor::timerCallback()
 {
     auto& apvts = processorRef.apvts;
 
-    // ---- needles (VU-ballistic GR published by the DSP) ---------------------------------
+    // ---- needles: left = Mid GR, right = Side GR (pure gain reduction) ------------------
     float gr[2] = { processorRef.getMeterGrDb (0), processorRef.getMeterGrDb (1) };
     for (int ch = 0; ch < 2; ++ch)
     {
         const float v = juce::jlimit (0.0f, 16.0f, gr[ch]);
         needleDb[(size_t) ch] = v;
-        if (firstTick || std::abs (v - needlePainted[(size_t) ch]) > 0.012f)
+        if (firstTick || std::abs (v - needlePainted[(size_t) ch]) > 0.002f)
         {
             needlePainted[(size_t) ch] = v;
-            repaintDesign (kMeterX0[ch] + 4.0f, kMeterY0 + 4.0f,
-                           kMeterX1[ch] - kMeterX0[ch] - 8.0f, kMeterY1 - kMeterY0 - 4.0f);
+            repaintDesign (kMeterTileX0[ch] - 2.0f, kMeterTileY0 - 2.0f,
+                           kMeterTileW[ch] + 4.0f, kMeterTileH + 4.0f);
         }
     }
 
-    // ---- knob value read-outs ---------------------------------------------------------------
+    // ---- knob value read-outs -----------------------------------------------------------
     for (int i = 0; i < 10; ++i)
     {
-        const KnobDef& kd = kKnobs[i];
+        const KnobDef& kd = kKnobs[(size_t) i];
         const float v = apvts.getRawParameterValue (kd.id)->load (std::memory_order_relaxed);
         if (firstTick || std::abs (v - knobValsPainted[(size_t) i]) > 1.0e-4f)
         {
             knobValsPainted[(size_t) i] = v;
             knobVals[(size_t) i] = v;
             const float vy = kValueY[kd.row];
-            repaintDesign (kd.cx - 38.0f, vy - 10.0f, 76.0f, 20.0f);
+            repaintDesign (kd.cx - 62.0f, vy - 13.0f, 124.0f, 26.0f);
         }
     }
 
@@ -312,16 +354,16 @@ void JavryVariMuAudioProcessorEditor::resized()
 
     for (int i = 0; i < 10; ++i)
     {
-        const KnobDef& kd = kKnobs[i];
+        const KnobDef& kd = kKnobs[(size_t) i];
         knobs[(size_t) i]->setBounds (juce::roundToInt ((kd.cx - kKnobBox * 0.5f) * sc),
                                       juce::roundToInt ((kd.cy - kKnobBox * 0.5f) * sc),
                                       juce::roundToInt (kKnobBox * sc),
                                       juce::roundToInt (kKnobBox * sc));
     }
 
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        const ToggleDef& td = kToggles[i];
+        const ToggleDef& td = kToggles[(size_t) i];
         const float top = td.ledY - kToggleLedTop;
         const float h   = (td.slotY + kToggleBoxBottom) - top;
         toggles[(size_t) i]->setBounds (juce::roundToInt ((td.x - kToggleBoxW * 0.5f) * sc),
@@ -361,12 +403,12 @@ void JavryVariMuAudioProcessorEditor::paint (juce::Graphics& g)
 //==============================================================================
 void JavryVariMuAudioProcessorEditor::paintNeedle (juce::Graphics& g, int ch, float grDb) const
 {
+    // tapered black needle (final design-px geometry = source meter x 0.70 tile scale)
     const float ang = degToRad (meterAngleDeg (grDb));
     const float dx = std::sin (ang), dy = -std::cos (ang);
     const float nx = std::cos (ang), ny = std::sin (ang);
     const float px = kPivotX[ch], py = kPivotY;
 
-    // tapered black needle: broad at the hub (kNeedleBase), fine at the tip (kNeedleTip)
     juce::Path needle;
     needle.startNewSubPath (px + nx * kNeedleBase, py + ny * kNeedleBase);
     needle.lineTo (px + dx * kNeedleLen + nx * kNeedleTip, py + dy * kNeedleLen + ny * kNeedleTip);
@@ -376,7 +418,7 @@ void JavryVariMuAudioProcessorEditor::paintNeedle (juce::Graphics& g, int ch, fl
 
     // soft drop shadow (below / right offset, blurred) falling on the ivory dial
     {
-        const juce::DropShadow shadow (juce::Colour::fromRGBA (26, 18, 9, 125), 2, juce::Point<int> (2, 1));
+        const juce::DropShadow shadow (juce::Colour::fromRGBA (26, 18, 9, 125), 3, juce::Point<int> (1, 1));
         shadow.drawForPath (g, needle);
     }
 
@@ -386,20 +428,20 @@ void JavryVariMuAudioProcessorEditor::paintNeedle (juce::Graphics& g, int ch, fl
 
     // faint centre sheen along the needle
     {
-        const float s0 = 5.0f, s1 = kNeedleLen - 7.0f;
+        const float s0 = 3.5f, s1 = 92.96f;
         g.setColour (juce::Colour::fromRGBA (84, 64, 40, 85));
-        g.drawLine (px + dx * s0, py + dy * s0, px + dx * s1, py + dy * s1, 0.5f);
+        g.drawLine (px + dx * s0, py + dy * s0, px + dx * s1, py + dy * s1, 0.35f);
     }
 
-    // glossy pivot cap (domed metal cap at the needle foot)
+    // glossy pivot cap (domed metal cap at the needle foot, 0.70 scale)
     g.setColour (juce::Colour::fromRGBA (18, 13, 7, 255));
-    g.fillEllipse (juce::Rectangle<float> (8.6f, 8.6f).withCentre ({ px, py }));
+    g.fillEllipse (juce::Rectangle<float> (6.02f, 6.02f).withCentre ({ px, py }));
     g.setColour (juce::Colour::fromRGBA (86, 64, 38, 255));
-    g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ px - 0.4f, py - 0.7f }));
+    g.fillEllipse (juce::Rectangle<float> (4.20f, 4.20f).withCentre ({ px - 0.28f, py - 0.49f }));
     g.setColour (juce::Colour::fromRGBA (158, 126, 82, 200));
-    g.fillEllipse (juce::Rectangle<float> (3.0f, 2.8f).withCentre ({ px - 0.7f, py - 1.1f }));
+    g.fillEllipse (juce::Rectangle<float> (2.10f, 1.96f).withCentre ({ px - 0.49f, py - 0.77f }));
     g.setColour (juce::Colour::fromRGBA (240, 218, 174, 215));
-    g.fillEllipse (juce::Rectangle<float> (1.2f, 1.2f).withCentre ({ px - 0.7f, py - 1.2f }));
+    g.fillEllipse (juce::Rectangle<float> (0.84f, 0.84f).withCentre ({ px - 0.49f, py - 0.84f }));
 }
 
 //==============================================================================
@@ -415,11 +457,11 @@ void JavryVariMuAudioProcessorEditor::paintGlassGloss (juce::Graphics& g) const
 {
     // Very subtle glass-cover overlay drawn OVER the needles: diagonal specular
     // reflection bands (u = 0.40 * x + 0.60 * y across the glass) + faint bottom
-    // reflection lines.  Mirrors tools/build_panel.py draw_glass_gloss / _gloss_alpha.
+    // reflection lines.  Mirrors tools/build_panel.py draw_glass_gloss.
     for (int ch = 0; ch < 2; ++ch)
     {
-        const float x0 = kMeterX0[ch] + 0.6f, x1 = kMeterX1[ch] - 0.6f;
-        const float y0 = kMeterY0 + 0.6f, y1 = kMeterY1 - 0.6f;
+        const float x0 = kMeterGlassX0[ch] + 0.42f, x1 = kMeterGlassX1[ch] - 0.42f;
+        const float y0 = kMeterGlassY0 + 0.42f, y1 = kMeterGlassY1 - 0.42f;
         const float w = x1 - x0, h = y1 - y0;
 
         juce::Graphics::ScopedSaveState clip (g);
@@ -442,15 +484,13 @@ void JavryVariMuAudioProcessorEditor::paintGlassGloss (juce::Graphics& g) const
         g.fillRect (x0, y0, w, h);
 
         // faint bottom reflection lines just above the glass bottom edge
-        const float lx0 = x0 + 10.0f, lx1 = x1 - 10.0f;
-        for (int k = 0; k < 3; ++k)
-        {
-            const int a = (k == 1) ? 15 : 8;                      // 0.059 / 0.031
-            g.setColour (juce::Colour::fromRGBA (251, 252, 255, a));
-            g.fillRect (lx0, y1 - 5.2f + (float) k * 0.9f, lx1 - lx0, 0.95f);
-        }
-        g.setColour (juce::Colour::fromRGBA (251, 252, 255, 8));   // 0.032
-        g.fillRect (lx0, y1 - 3.0f, lx1 - lx0, 0.7f);
+        const float lx0 = x0 + 7.0f, lx1 = x1 - 7.0f;
+        g.setColour (juce::Colour::fromRGBA (251, 252, 255, 15));
+        g.fillRect (lx0, y1 - 3.70f, lx1 - lx0, 0.66f);
+        g.setColour (juce::Colour::fromRGBA (251, 252, 255, 8));
+        g.fillRect (lx0, y1 - 2.15f, lx1 - lx0, 0.52f);
+        g.setColour (juce::Colour::fromRGBA (251, 252, 255, 4));
+        g.fillRect (lx0 + 6.0f, y1 - 1.30f, lx1 - lx0 - 12.0f, 0.45f);
     }
 }
 
@@ -461,14 +501,14 @@ void JavryVariMuAudioProcessorEditor::paintValueTexts (juce::Graphics& g) const
 
     for (int i = 0; i < 10; ++i)
     {
-        const KnobDef& kd = kKnobs[i];
+        const KnobDef& kd = kKnobs[(size_t) i];
         const juce::String s = formatValue (kd, knobVals[(size_t) i]);
         const float cx = kd.cx;
         const float vy = kValueY[kd.row];
 
         // text is centred on (cx, vy) inside a small horizontal box
-        const juce::Rectangle<float> box (cx - 38.0f, vy - 9.0f, 76.0f, 18.0f);
-        g.setColour (juce::Colour::fromRGBA (238, 236, 228, 255));
+        const juce::Rectangle<float> box (cx - 60.0f, vy - 12.0f, 120.0f, 24.0f);
+        g.setColour (juce::Colour::fromRGBA (241, 241, 247, 255));
         g.drawFittedText (s, box.toNearestInt(), juce::Justification::centred, 1);
     }
 }

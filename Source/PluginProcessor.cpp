@@ -42,45 +42,43 @@ JavryVariMuAudioProcessor::createParameterLayout()
         NormalisableRange<float> (0.0f, 12.0f, 0.1f), 0.0f, dbAttributes));
 
     layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { paramThresholdL, 1 }, "Threshold L / Mid",
+        ParameterID { paramThresholdL, 1 }, "Mid Threshold",
         NormalisableRange<float> (-40.0f, 6.0f, 0.1f), -20.0f, dbAttributes));
     layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { paramThresholdR, 1 }, "Threshold R / Side",
+        ParameterID { paramThresholdR, 1 }, "Side Threshold",
         NormalisableRange<float> (-40.0f, 6.0f, 0.1f), -20.0f, dbAttributes));
 
     layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { paramAttackL, 1 }, "Attack L / Mid",
+        ParameterID { paramAttackL, 1 }, "Mid Attack",
         NormalisableRange<float> (25.0f, 70.0f, 0.5f), 40.0f, msAttributes));
     layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { paramAttackR, 1 }, "Attack R / Side",
+        ParameterID { paramAttackR, 1 }, "Side Attack",
         NormalisableRange<float> (25.0f, 70.0f, 0.5f), 40.0f, msAttributes));
 
     layout.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { paramRecoveryL, 1 }, "Recovery L / Mid",
+        ParameterID { paramRecoveryL, 1 }, "Mid Recovery",
         StringArray { "0.2 s", "0.4 s", "0.6 s", "4 s", "8 s" }, 2));
     layout.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { paramRecoveryR, 1 }, "Recovery R / Side",
+        ParameterID { paramRecoveryR, 1 }, "Side Recovery",
         StringArray { "0.2 s", "0.4 s", "0.6 s", "4 s", "8 s" }, 2));
 
     layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { paramOutputL, 1 }, "Output L / Mid",
+        ParameterID { paramOutputL, 1 }, "Mid Output",
         NormalisableRange<float> (-12.0f, 24.0f, 0.1f), 0.0f, dbAttributes));
     layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { paramOutputR, 1 }, "Output R / Side",
+        ParameterID { paramOutputR, 1 }, "Side Output",
         NormalisableRange<float> (-12.0f, 24.0f, 0.1f), 0.0f, dbAttributes));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ParameterID { paramMix, 1 }, "Dry / Wet",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pctAttributes));
 
-    // ---- switches ------------------------------------------------------------------
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramLimit, 1 },    "Limit (COMPRESS / LIMIT)", false));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramMidSide, 1 },  "M-S (L-R / M-S)", false));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramLink, 1 },     "Stereo Link", true));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramAutoGain, 1 }, "Auto Gain (ISO 226)", false));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramHpSc, 1 },     "HP SC 100 Hz", false));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramTbar, 1 },     "T-BAR (6BA6 x4)", false));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramBypass, 1 },   "Bypass", false));
+    // ---- switches (four: LINK, HP SC - 100 Hz, STD / T-BAR, BYPASS) -----------------
+    // v1.1: dedicated M-S and COMPRESS only; LIMIT / L-R / AUTO GAIN switches removed.
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramLink, 1 },   "Link", true));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramHpSc, 1 },   "HP SC - 100 Hz", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramTbar, 1 },   "STD / T-BAR", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { paramBypass, 1 }, "Bypass", false));
 
     return layout;
 }
@@ -101,13 +99,10 @@ JavryVariMuAudioProcessor::JavryVariMuAudioProcessor()
     outputLParam    = apvts.getRawParameterValue (paramOutputL);
     outputRParam    = apvts.getRawParameterValue (paramOutputR);
     mixParam        = apvts.getRawParameterValue (paramMix);
-    limitParam      = apvts.getRawParameterValue (paramLimit);
-    midSideParam    = apvts.getRawParameterValue (paramMidSide);
     hpScParam       = apvts.getRawParameterValue (paramHpSc);
     linkParam       = apvts.getRawParameterValue (paramLink);
     bypassParam     = apvts.getRawParameterValue (paramBypass);
     tbarParam       = apvts.getRawParameterValue (paramTbar);
-    autoGainParam   = apvts.getRawParameterValue (paramAutoGain);
 }
 
 JavryVariMuAudioProcessor::~JavryVariMuAudioProcessor() = default;
@@ -135,8 +130,8 @@ void JavryVariMuAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
     const double sr = (sampleRate > 0.0) ? sampleRate : 48000.0;
     currentSampleRate.store (sr, std::memory_order_relaxed);
 
-    // Designs the half-band FIR, the GR tables, the side-chain HPF, the ISO 226
-    // weighting filters and sizes all scratch buffers (never allocates later).
+    // Designs the half-band FIR, the COMPRESS GR tables, the side-chain HPF and
+    // sizes all scratch buffers (never allocates later).
     dsp.prepare (sr);
 
     // Exact oversampling chain latency for the DAW delay compensation
@@ -191,13 +186,11 @@ void JavryVariMuAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     p.outputL     = (double) outputLParam->load (std::memory_order_relaxed);
     p.outputR     = (double) outputRParam->load (std::memory_order_relaxed);
     p.mix         = (double) mixParam->load (std::memory_order_relaxed) * 0.01;
-    p.limit       = limitParam->load (std::memory_order_relaxed) > 0.5f;
-    p.midSide     = midSideParam->load (std::memory_order_relaxed) > 0.5f;
     p.hpSidechain = hpScParam->load (std::memory_order_relaxed) > 0.5f;
     p.link        = linkParam->load (std::memory_order_relaxed) > 0.5f;
     p.bypass      = bypassParam->load (std::memory_order_relaxed) > 0.5f;
     p.tbar        = tbarParam->load (std::memory_order_relaxed) > 0.5f;
-    p.autoGain    = autoGainParam->load (std::memory_order_relaxed) > 0.5f;
+    // v1.1: M-S matrix + COMPRESS are fixed in the DSP (thresholdL/R = Mid/Side)
 
     dsp.setParameters (p);
 

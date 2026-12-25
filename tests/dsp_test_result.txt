@@ -61,30 +61,18 @@
   [PASS] BYPASS: valid sample still passes bit-exact after NaN
   [PASS] BYPASS: analog tolerance = 0 (identical L/R input -> identical L/R output)
 
-=== 4. Static gain-reduction curves (threshold -20 dBFS, 1 kHz) ===
+=== 4/5. COMPRESS gain-reduction curves + STD vs T-BAR (threshold -20 dBFS, 1 kHz) ===
      COMPRESS STD     3.0: 0.14   6.0: 0.81  10.0: 2.21  14.0: 3.76  18.0: 5.28  24.0: 7.66  30.0:10.05  40.0:14.02
      COMPRESS T-BAR   3.0: 0.14   6.0: 0.81  10.0: 2.21  14.0: 3.76  18.0: 5.27  24.0: 7.79  30.0:10.60  40.0:15.86
-     LIMIT STD        3.0: 1.62   6.0: 4.17  10.0: 7.72  14.0:11.26  18.0:14.57  24.0:19.86  30.0:25.15  40.0:34.10
-     LIMIT T-BAR      3.0: 1.62   6.0: 4.17  10.0: 7.73  14.0:11.37  18.0:14.95  24.0:20.60  30.0:26.32  40.0:36.02
      COMPRESS STD secant ratio: knee(6-10 dB) 1.54:1, deep(24-40 dB) 1.66:1
   [PASS] COMPRESS: soft knee (GR 0.1 dB at +3 dB, ~0.8 dB at +6 dB input over threshold)  (GR(3)=0.14, GR(6)=0.81 dB)
   [PASS] COMPRESS: ~1.5:1 at the soft knee  (1.54:1)
   [PASS] COMPRESS: variable ratio rises gradually with level  (knee 1.54:1 -> deep 1.66:1)
   [PASS] COMPRESS: GR ~5.4 dB at +18 dB over threshold  (5.28 dB)
-     LIMIT STD  secant ratio: knee 8.87:1, deep 9.09:1
-     LIMIT T-BAR secant ratio: knee 9.20:1, 18-30 dB over 18.79:1, deep(24-40) 27.34:1
-  [PASS] LIMIT: sharp knee (GR ~4.2 dB at +6 dB over threshold, vs 0.8 dB COMPRESS)  (GR(6)=4.17 dB)
-  [PASS] LIMIT STD: steep ratio at the knee (4:1 .. 20:1 family)  (8.87:1)
-  [PASS] LIMIT T-BAR: ratio climbs to ~19:1 (18-30 dB over) and beyond (27:1 at 24-40 dB over)  (18-30 dB: 18.79:1, 24-40 dB: 27.34:1)
-  [PASS] LIMIT STD: deep ratio ~8-10:1 (standard 5670 pair)  (9.09:1)
-  [PASS] LIMIT STD: GR 14.9 dB @ +18 dB, 34.1 dB @ +40 dB over threshold  (GR(18)=14.57, GR(40)=34.10 dB)
-  [PASS] LIMIT GR >= 1.8x COMPRESS GR at every level above +10 dB over threshold  (e.g. +18 dB: 14.57 vs 5.28 dB)
-  [PASS] LIMIT holds the output near threshold (+40 dB in -> -14.1 dBFS out) while COMPRESS rides up  (LIMIT out -14.00 dBFS, COMPRESS out 6.05 dBFS)
   [PASS] STD vs T-BAR: near-identical while GR <= 6 dB (|diff| <= 0.15 dB)  (max |diff| = 0.006 dB)
   [PASS] STD vs T-BAR (COMPRESS, +40 dB over): T-BAR presses clearly deeper  (STD 14.02 -> T-BAR 15.86 dB (+1.84 dB))
-  [PASS] STD vs T-BAR (LIMIT, deep): T-BAR presses clearly deeper  (+40 dB over: STD 34.10 vs T-BAR 36.02 (+1.92 dB); +30 dB: +1.17 dB; 0)
-     LIMIT -6 dBFS: STD THD 0.557 % (H2 0.531, H3 0.110, H3/H2 0.207) | T-BAR THD 0.808 % (H2 0.714, H3 0.260, H3/H2 0.364)
-  [PASS] STD vs T-BAR: deeper harmonic character (6BA6 pentode array: more odd bite, higher THD)  (STD THD 0.557 %, H3/H2 0.207 -> T-BAR THD 0.808 %, H3/H2 0.364)
+     COMPRESS -2 dBFS: STD GR 5.28 THD 2.704 % (H2 2.200, H3 1.211, H3/H2 0.551) | T-BAR GR 5.27 THD 2.806 % (H2 2.241, H3 1.333, H3/H2 0.595)
+  [PASS] STD vs T-BAR: T-BAR carries more odd bite (H3 and H3/H2 higher at the same drive)  (STD H3 1.211 %, H3/H2 0.551 -> T-BAR H3 1.333 %, H3/H2 0.595)
 
 === 6. ATTACK (25 .. 70 ms) and RECOVERY (0.2 / 0.4 / 0.6 / 4 / 8 s) ===
      COMPRESS attack knobs 25 / 40 / 70 ms -> measured closed-loop tau 21.3 / 36.0 / 65.6 ms
@@ -92,8 +80,6 @@
   [PASS] ATTACK 40 ms: closed-loop time constant ~40 ms  (36.0 ms)
   [PASS] ATTACK 70 ms: closed-loop time constant ~70 ms  (65.6 ms)
   [PASS] ATTACK slow/fast range (70 ms / 25 ms) = 2.8x  (3.08x)
-     LIMIT attack knobs 25 / 70 ms -> measured 16.1 / 59.9 ms
-  [PASS] ATTACK stays slow in LIMIT mode too (25 / 70 ms knobs -> ~16 / 60 ms, steep-curve overshoot speeds the tail)  (16.1 / 59.9 ms)
      RECOVERY step 0 (0.2 s) -> GR decay t63 = 0.215 s
   [PASS] RECOVERY 0.2 s: GR decay time constant matches (t63)  (0.215 s (target 0.2 s))
      RECOVERY step 1 (0.4 s) -> GR decay t63 = 0.415 s
@@ -115,19 +101,21 @@
      50 Hz -6 dBFS: GR 3.83 dB (HP SC off) -> 0.04 dB (HP SC on)
   [PASS] HP SC on: 50 Hz bass no longer triggers the side-chain (GR collapses)  (GR 3.83 -> 0.04 dB)
 
-=== 8/9. LINK stereo vs L-R independent, M-S encode/decode ===
-     LINK ON : L GR 3.73 dB, R GR 3.79 dB (R is -40 dBFS, below threshold)
-  [PASS] LINK on: both channels receive the identical gain reduction  (L 3.73 dB, R 3.79 dB)
-     LINK OFF: L GR 3.73 dB, R GR 0.03 dB
-  [PASS] LINK off (L-R): channels independent - quiet R is not compressed  (L 3.73 dB, R 0.03 dB)
-  [PASS] M-S: encode -> decode round trip is exact (DRY pass equals L-R dry pass)
-  [PASS] M-S: decoded DRY equals the original L / R (L=M+S, R=M-S)
-  [PASS] M-S with a pure Mid signal (L==R): L equals the L-R processing result (Mid uses the L channel)  (0.0000 dB)
-     M-S LINK off (thr L=-35, R=+6): pure Mid -> GR 9.59 dB | pure Side -> -6.03 dBFS (R -6.03 dBFS)
-     L-R same settings on the Side material: L -15.56 dBFS (thr -35), R -6.03 dBFS (thr +6)
-  [PASS] M-S + LINK off: pure Mid is compressed (uses the L controls, threshold -35), L == R  (Mid GR 9.59 dB)
-  [PASS] M-S + LINK off: pure Side passes untouched (uses the R controls, threshold +6)  (Side out -6.03 dBFS vs in -6.00 dBFS)
-  [PASS] L-R mode, same material: L channel (thr -35) is compressed instead -> M-S matrix routes L->Mid, R->Side  (L out -15.56 dBFS, R out -6.03 dBFS)
+=== 8/9. Dedicated M-S matrix (fixed), LINK vs Mid/Side independent compression ===
+  [PASS] M-S: encode (L/R -> Mid/Side) -> decode (L = M+S, R = M-S) is bit-exact on the DRY path
+     LINK ON, pure Mid (-6 dBFS): Mid GR 3.76 dB | meters Mid 3.76 / Side 3.76 dB | Side out -300.0 dBFS
+  [PASS] M-S LINK on: pure Mid (L == R) is compressed by the Mid path (~3.76 dB GR at -6 dBFS)  (GR 3.76 dB)
+  [PASS] LINK on: shared GR -> Mid and Side GR meters show the identical gain reduction  (Mid 3.76 dB, Side 3.76 dB)
+     LINK OFF (loud Mid, quiet Side): Mid GR 3.76 dB (meter 3.76) | Side GR 0.00 dB (meter 0.000)
+  [PASS] M-S LINK off: Mid compresses, Side passes untouched (independent Mid / Side compression)  (Mid GR 3.76 dB, Side GR 0.00 dB)
+  [PASS] GR meters (LINK off): left = Mid GR (active), right = Side GR = 0.000 dB (below threshold)  (Mid 3.76 dB, Side 0.000 dB)
+     LINK OFF (quiet Mid, loud Side): Mid GR 0.00 dB (meter 0.000) | Side GR 3.76 dB (meter 3.76)
+  [PASS] M-S LINK off: Side compresses, Mid passes untouched (right controls act on Side)  (Mid GR 0.00 dB, Side GR 3.76 dB)
+  [PASS] GR meters (LINK off): left = Mid GR = 0.000 dB, right = Side GR (active)  (Mid 0.000 dB, Side 3.76 dB)
+     split thresholds (Mid -35, Side +6): pure Mid out -15.56 dBFS (GR 9.59) | pure Side out -6.03 dBFS
+  [PASS] M-S: pure Mid (L == R) is routed to the Mid path (Mid threshold -35 compresses; L == R out, Side = 0)  (Mid GR 9.59 dB, Side out -300 dBFS)
+  [PASS] M-S: pure Side (L == -R) is routed to the Side path (Side threshold +6 leaves it untouched; Mid = 0)  (Side out -6.03 dBFS vs in -6.00 dBFS, Mid out -300 dBFS)
+  [PASS] M-S routing: inactive side of the matrix reads 0.000 dB on its GR meter
 
 === 10. DRY / WET mix (0 % / 50 % / 100 %) ===
   [PASS] DRY/WET 0 %: output == input delayed by the reported latency, bit-exact
@@ -135,75 +123,60 @@
   [PASS] DRY/WET 50 %: output == 0.5*(dry + wet)  (max |err| = 2.98e-08)
   [PASS] DRY/WET 50 %: level between dry and wet  (dry -6.00 / 50pct -7.67 / wet -9.73 dBFS)
 
-=== 11. Harmonic structure (2nd/3rd dominant, monotonic taper to 6th) ===
+=== 11. Harmonic structure (COMPRESS: 2nd/3rd dominant, monotonic taper to 6th) ===
      COMPRESS STD   -2 dBFS     GR  5.28 dB | THD  2.704 % | H2  2.200 H3  1.211 H4  0.836 H5  0.494 H6  0.230 | H7  0.063 H8  0.017 H9  0.037
   [PASS] COMPRESS STD   -2 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 2.200 > H3 1.211 > H4 0.836 > H5 0.494 > H6 0.230 (H7 < H6))
      COMPRESS STD   +2 dBFS     GR  6.85 dB | THD  4.295 % | H2  3.569 H3  1.916 H4  1.233 H5  0.666 H6  0.239 | H7  0.020 H8  0.073 H9  0.060
   [PASS] COMPRESS STD   +2 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 3.569 > H3 1.916 > H4 1.233 > H5 0.666 > H6 0.239 (H7 < H6))
      COMPRESS T-BAR  -2 dBFS    GR  5.27 dB | THD  2.806 % | H2  2.241 H3  1.333 H4  0.842 H5  0.560 H6  0.213 | H7  0.090 H8  0.037 H9  0.028
   [PASS] COMPRESS T-BAR  -2 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 2.241 > H3 1.333 > H4 0.842 > H5 0.560 > H6 0.213 (H7 < H6))
-     LIMIT STD      -6 dBFS     GR 11.26 dB | THD  0.557 % | H2  0.531 H3  0.110 H4  0.089 H5  0.068 H6  0.048 | H7  0.031 H8  0.017 H9  0.008
-  [PASS] LIMIT STD      -6 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 0.531 > H3 0.110 > H4 0.089 > H5 0.068 > H6 0.048 (H7 < H6))
-     LIMIT STD      -2 dBFS     GR 14.57 dB | THD  4.166 % | H2  3.336 H3  2.003 H4  1.288 H5  0.690 H6  0.247 | H7  0.016 H8  0.077 H9  0.064
-  [PASS] LIMIT STD      -2 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 3.336 > H3 2.003 > H4 1.288 > H5 0.690 > H6 0.247 (H7 < H6))
-     LIMIT T-BAR    -6 dBFS     GR 11.37 dB | THD  0.808 % | H2  0.714 H3  0.260 H4  0.204 H5  0.147 H6  0.095 | H7  0.053 H8  0.024 H9  0.006
-  [PASS] LIMIT T-BAR    -6 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 0.714 > H3 0.260 > H4 0.204 > H5 0.147 > H6 0.095 (H7 < H6))
-     LIMIT T-BAR    -2 dBFS     GR 14.95 dB | THD  2.817 % | H2  2.258 H3  1.328 H4  0.839 H5  0.559 H6  0.212 | H7  0.090 H8  0.037 H9  0.028
-  [PASS] LIMIT T-BAR    -2 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 2.258 > H3 1.328 > H4 0.839 > H5 0.559 > H6 0.212 (H7 < H6))
+     COMPRESS T-BAR  +2 dBFS    GR  6.92 dB | THD  2.983 % | H2  2.514 H3  1.271 H4  0.789 H5  0.541 H6  0.198 | H7  0.092 H8  0.037 H9  0.024
+  [PASS] COMPRESS T-BAR  +2 dBFS: 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed  (H2 2.514 > H3 1.271 > H4 0.789 > H5 0.541 > H6 0.198 (H7 < H6))
   [PASS] COMPRESS STD: THD grows monotonically with input drive (-14 -> +2 dBFS)  (THD 0.160 % -> 4.295 %)
   [PASS] COMPRESS T-BAR: THD grows monotonically with input drive (-14 -> +2 dBFS)  (THD 0.160 % -> 2.983 %)
-  [PASS] LIMIT STD: THD grows monotonically with input drive (-14 -> +2 dBFS)  (THD 0.159 % -> 4.315 %)
-  [PASS] LIMIT T-BAR: THD grows monotonically with input drive (-14 -> +2 dBFS)  (THD 0.159 % -> 3.012 %)
 
 === 12. Aliasing suppression (15 kHz tone, folded 3rd harmonic) ===
-     44.1 kHz LIMIT  T-BAR deep GR: -182.1 dBc with 8x OS vs  -65.5 dBc without -> suppression 116.6 dB
-  [PASS] 44.1 kHz LIMIT  T-BAR deep GR: folded 3rd harmonic <= -100 dBc  (-182.1 dBc)
-  [PASS] 44.1 kHz LIMIT  T-BAR deep GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (116.6 dB)
-     44.1 kHz LIMIT  STD   mid GR : -194.1 dBc with 8x OS vs -106.5 dBc without -> suppression  87.6 dB
-  [PASS] 44.1 kHz LIMIT  STD   mid GR: folded 3rd harmonic <= -100 dBc  (-194.1 dBc)
-  [PASS] 44.1 kHz LIMIT  STD   mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (87.6 dB)
-     44.1 kHz COMPRESS STD mid GR : -177.9 dBc with 8x OS vs -108.8 dBc without -> suppression  69.1 dB
-  [PASS] 44.1 kHz COMPRESS STD mid GR: folded 3rd harmonic <= -100 dBc  (-177.9 dBc)
-  [PASS] 44.1 kHz COMPRESS STD mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (69.1 dB)
-     44.1 kHz COMPRESS T-BAR mid GR: -168.7 dBc with 8x OS vs -110.8 dBc without -> suppression  57.9 dB
-  [PASS] 44.1 kHz COMPRESS T-BAR mid GR: folded 3rd harmonic <= -100 dBc  (-168.7 dBc)
-  [PASS] 44.1 kHz COMPRESS T-BAR mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (57.9 dB)
-     48.0 kHz LIMIT  T-BAR deep GR: -167.6 dBc with 8x OS vs  -66.4 dBc without -> suppression 101.2 dB
-  [PASS] 48.0 kHz LIMIT  T-BAR deep GR: folded 3rd harmonic <= -100 dBc  (-167.6 dBc)
-  [PASS] 48.0 kHz LIMIT  T-BAR deep GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (101.2 dB)
-     48.0 kHz LIMIT  STD   mid GR : -174.0 dBc with 8x OS vs -106.3 dBc without -> suppression  67.7 dB
-  [PASS] 48.0 kHz LIMIT  STD   mid GR: folded 3rd harmonic <= -100 dBc  (-174.0 dBc)
-  [PASS] 48.0 kHz LIMIT  STD   mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (67.7 dB)
-     48.0 kHz COMPRESS STD mid GR : -157.7 dBc with 8x OS vs -108.9 dBc without -> suppression  48.8 dB
-  [PASS] 48.0 kHz COMPRESS STD mid GR: folded 3rd harmonic <= -100 dBc  (-157.7 dBc)
-  [PASS] 48.0 kHz COMPRESS STD mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (48.8 dB)
-     48.0 kHz COMPRESS T-BAR mid GR: -156.2 dBc with 8x OS vs -110.8 dBc without -> suppression  45.4 dB
-  [PASS] 48.0 kHz COMPRESS T-BAR mid GR: folded 3rd harmonic <= -100 dBc  (-156.2 dBc)
-  [PASS] 48.0 kHz COMPRESS T-BAR mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (45.4 dB)
+     44.1 kHz COMPRESS STD deep GR    : -171.7 dBc with 8x OS vs -108.8 dBc without -> suppression  62.8 dB
+  [PASS] 44.1 kHz COMPRESS STD deep GR: folded 3rd harmonic <= -100 dBc  (-171.7 dBc)
+  [PASS] 44.1 kHz COMPRESS STD deep GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (62.8 dB)
+     44.1 kHz COMPRESS STD mid GR     : -164.8 dBc with 8x OS vs -110.8 dBc without -> suppression  54.0 dB
+  [PASS] 44.1 kHz COMPRESS STD mid GR: folded 3rd harmonic <= -100 dBc  (-164.8 dBc)
+  [PASS] 44.1 kHz COMPRESS STD mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (54.0 dB)
+     44.1 kHz COMPRESS T-BAR deep GR  : -169.8 dBc with 8x OS vs -108.8 dBc without -> suppression  61.0 dB
+  [PASS] 44.1 kHz COMPRESS T-BAR deep GR: folded 3rd harmonic <= -100 dBc  (-169.8 dBc)
+  [PASS] 44.1 kHz COMPRESS T-BAR deep GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (61.0 dB)
+     44.1 kHz COMPRESS T-BAR mid GR   : -164.8 dBc with 8x OS vs -110.8 dBc without -> suppression  54.0 dB
+  [PASS] 44.1 kHz COMPRESS T-BAR mid GR: folded 3rd harmonic <= -100 dBc  (-164.8 dBc)
+  [PASS] 44.1 kHz COMPRESS T-BAR mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (54.0 dB)
+     48.0 kHz COMPRESS STD deep GR    : -161.2 dBc with 8x OS vs -108.9 dBc without -> suppression  52.4 dB
+  [PASS] 48.0 kHz COMPRESS STD deep GR: folded 3rd harmonic <= -100 dBc  (-161.2 dBc)
+  [PASS] 48.0 kHz COMPRESS STD deep GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (52.4 dB)
+     48.0 kHz COMPRESS STD mid GR     : -157.5 dBc with 8x OS vs -110.8 dBc without -> suppression  46.7 dB
+  [PASS] 48.0 kHz COMPRESS STD mid GR: folded 3rd harmonic <= -100 dBc  (-157.5 dBc)
+  [PASS] 48.0 kHz COMPRESS STD mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (46.7 dB)
+     48.0 kHz COMPRESS T-BAR deep GR  : -171.3 dBc with 8x OS vs -108.9 dBc without -> suppression  62.4 dB
+  [PASS] 48.0 kHz COMPRESS T-BAR deep GR: folded 3rd harmonic <= -100 dBc  (-171.3 dBc)
+  [PASS] 48.0 kHz COMPRESS T-BAR deep GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (62.4 dB)
+     48.0 kHz COMPRESS T-BAR mid GR   : -157.5 dBc with 8x OS vs -110.8 dBc without -> suppression  46.7 dB
+  [PASS] 48.0 kHz COMPRESS T-BAR mid GR: folded 3rd harmonic <= -100 dBc  (-157.5 dBc)
+  [PASS] 48.0 kHz COMPRESS T-BAR mid GR: 8x linear-phase FIR oversampling suppression >= 40 dB  (46.7 dB)
 
-=== 13. ISO 226 equal-loudness weighting + AUTO GAIN servo ===
-  [PASS] 44 Hz host: ISO weighting 1 kHz reference = 0.00 dB  (0.0000 dB)
-  [PASS] 44 Hz host: ISO 226 average curve matched (29 bands, 20 Hz - 10 kHz)  (rms 0.40 dB, max 0.81 dB @ 1250 Hz)
-  [PASS] 48 Hz host: ISO weighting 1 kHz reference = 0.00 dB  (-0.0000 dB)
-  [PASS] 48 Hz host: ISO 226 average curve matched (29 bands, 20 Hz - 10 kHz)  (rms 0.40 dB, max 0.81 dB @ 1250 Hz)
-  [PASS] 96 Hz host: ISO weighting 1 kHz reference = 0.00 dB  (0.0000 dB)
-  [PASS] 96 Hz host: ISO 226 average curve matched (29 bands, 20 Hz - 10 kHz)  (rms 0.61 dB, max 1.67 dB @ 8000 Hz)
-     AUTO GAIN   100 Hz: input -6.00 dBFS -> output -6.10 dBFS (servo +3.74 dB)
-  [PASS] AUTO GAIN 100 Hz: ISO-226 weighted loudness restored to the input level (+-0.5 dB)  (-0.10 dB)
-     AUTO GAIN  1000 Hz: input -6.00 dBFS -> output -6.02 dBFS (servo +3.72 dB)
-  [PASS] AUTO GAIN 1000 Hz: ISO-226 weighted loudness restored to the input level (+-0.5 dB)  (-0.02 dB)
-     AUTO GAIN  4000 Hz: input -6.00 dBFS -> output -6.02 dBFS (servo +3.74 dB)
-  [PASS] AUTO GAIN 4000 Hz: ISO-226 weighted loudness restored to the input level (+-0.5 dB)  (-0.02 dB)
-  [PASS] AUTO GAIN off: classic compressor behaviour (output lower by GR)  (GR 3.73 dB)
+=== 13. Pure GR VU meters (left = Mid, right = Side) / COMPRESS only / no AUTO GAIN ===
+  [PASS] VU meters: silence -> Mid 0.000 dB / Side 0.000 dB
+  [PASS] VU meters: below threshold (-30 dBFS input, -20 dBFS threshold) -> 0.000 dB
+  [PASS] VU meters: BYPASS with a loud input -> Mid 0.000 dB / Side 0.000 dB
+  [PASS] VU meters: while compressing (-6 dBFS) the needles read gain reduction only (Mid == Side ~3.8 dB with LINK on)  (Mid 3.757 dB, Side 3.757 dB)
+  [PASS] VU meters: after release into silence the needles snap back to exact 0.000 dB  (Mid 0.0000 dB, Side 0.0000 dB)
+  [PASS] COMPRESS only / no AUTO GAIN: output is lower by the gain reduction (classic compressor balance, no makeup servo)  (GR 3.73 dB, out -9.73 dBFS)
 
 === 14/15. DC blocker, stereo tolerance, NaN/Inf/denormal, hot input ===
   [PASS] DC input 0.25: output mean |y| < 1e-4 after 1 s (2.5 Hz DC blocker)  (1.80e-08)
-  [PASS] asymmetric tube harmonics: output DC offset < 1e-4  (mean 6.11e-10)
-  [PASS] L/R analog gain tolerance: L - R = +0.06 dB (+0.03 / -0.03)  (0.0600 dB)
+  [PASS] asymmetric tube harmonics: output DC offset < 1e-4  (mean -1.34e-10)
+  [PASS] M/S analog gain tolerance: Mid +0.03 dB, Side -0.03 dB (Mid - Side = +0.06 dB)  (0.0600 dB)
   [PASS] NaN / Inf / denormal inputs -> finite output
-  [PASS] output recovers and stays bounded after NaN/Inf  (peak 1.5900)
-  [PASS] +8 dBFS hot input, LIMIT T-BAR, +12 dB drive, no NaN and bounded  (peak 5.845)
-  [PASS] gain reduction is capped at 40 dB  (GR 40.00 dB)
+  [PASS] output recovers and stays bounded after NaN/Inf  (peak 1.7119)
+  [PASS] +8 dBFS hot input, COMPRESS T-BAR, +12 dB drive, no NaN and bounded  (peak 6.889)
+  [PASS] gain reduction is capped at 40 dB  (GR 25.50 dB)
   [PASS] 1x mode (OS off): same compression behaviour as 8x  (GR 3.76 dB)
   [PASS] mono (1-channel) processing works  (GR 2.58 dB)
 
@@ -226,5 +199,5 @@
   [PASS] LF iron saturation texture retained: H3 >= 2.5 % (30 Hz) / 4.0 % (50 Hz) / 2.5 % (100 Hz) at -6 dBFS  (H3 3.92 / 5.90 / 3.89 %)
 
 =============================================================
-  153 / 153 checks passed, 0 failed
+  137 / 137 checks passed, 0 failed
 =============================================================

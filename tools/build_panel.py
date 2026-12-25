@@ -1,21 +1,33 @@
 #!/usr/bin/env python3
-"""Javry Vari-Mu v2 - dark-navy 2U faceplate retouch + live preview renderer.
+"""Javry Vari-Mu v1.1 (M-S mastering) - faceplate builder + live preview renderer.
 
 Run from anywhere:  python3 scratch/vst3-javry-vari-mu/tools/build_panel.py
 Needs: Pillow, numpy, opencv-python (cv2).
 
-Inputs (Resources/)
-  source_photo_dark_navy.jpg       original 2U photo sent by 재선님 (1408 x 704)
-  face_emblem_alpha.png            portrait emblem ink alpha (from the Javry Gold 2U panel)
-  signature_jasonpark_alpha.png    JasonPark signature alpha (from scratch/sig/sign_rgba.png)
-  fonts/Lobster-Regular.ttf        existing "Jasonpark" logo face
+v1.1 = the approved M-S mastering design (downloads/javry_vari_mu_ms_preview_v2.png):
+  * dedicated M-S compressor (always M-S), COMPRESS only, no AUTO GAIN;
+  * header: silver Lobster "Jasonpark" 58 px (x1.18 stretch) + 16 px
+    "VARI-MU M-S COMPRESSOR";
+  * left / right 70 % VU meters (GR 0..16 dB, Mid / Side), warm lamp glow, paper
+    grain, tapered needle, pivot cap, glass gloss, "Mid" / "Side" silver labels;
+  * expanded centre plate 736 x 582 with ten CNC satin-titanium knobs (d=92,
+    concentric lathe grooves, chamfer rim, 72-tooth knurled skirt, upper-left key
+    light, engraved silver pointer); big 18 px value read-outs;
+  * one row of four large toggles: LINK | HP SC - 100 Hz | STD / T-BAR | BYPASS
+    (chrome ball + LED glow).
 
 Outputs
-  Resources/panel_bg.png           retouched faceplate, 1408 x 704 RGB (static hardware only)
-  downloads/javry_vari_mu_preview.png   preview with live elements drawn, 2816 x 1408 (2x)
+  Resources/panel_bg.png                 static faceplate 1408 x 704 RGB (no live
+                                         elements: knob pointers, value read-outs,
+                                         toggle balls, LEDs, needles, glass gloss
+                                         are all drawn by PluginEditor.cpp)
+  downloads/javry_vari_mu_preview.png    v1.1 preview with the live elements (2816 x 1408)
+  tmp/varimu_ms_preview/qa_build/*.png   QA crops + 1x preview
+  tmp/varimu_ms_preview/work_build/*     intermediate build steps
 
-Working canvas S = 2 (2816 x 1408); every coordinate below is in design px (1408 x 704).
-Geometry here mirrors Source/PluginEditor.h exactly (knob centres, toggle slots, dial angles).
+Working canvas S = 2 (2816 x 1408); every coordinate below is in design px (1408 x 704)
+and mirrors Source/PluginEditor.h exactly (knob centres, toggle slots, meter pivot,
+dial angles, needle geometry, gloss profile).
 """
 import math
 import os
@@ -25,34 +37,127 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-S = 2
+S = 2                       # working px per design px
 W, H = 1408, 704
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = os.path.abspath(os.path.join(HERE, '..', 'Resources'))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
-SRC = f'{RES}/source_photo_dark_navy.jpg'                       # original dark-navy 2U photo (1408 x 704)
-OUT_BG = f'{RES}/panel_bg.png'                                   # retouched faceplate (1408 x 704)
-OUT_PREVIEW = f'{ROOT}/downloads/javry_vari_mu_preview.png'      # preview with live elements (2816 x 1408)
-OUT_2X = f'{ROOT}/tmp/varimu_v2/panel_bg_2x.png'
-QA = f'{ROOT}/tmp/varimu_v2/qa'
-WORK = f'{ROOT}/tmp/varimu_v2/work'
+SRC = f'{RES}/source_photo_dark_navy.jpg'                         # original 2U photo (1408 x 704)
+OUT_BG = f'{RES}/panel_bg.png'                                     # static faceplate (1408 x 704)
+OUT_2X = f'{ROOT}/tmp/varimu_ms_preview/panel_bg_v11_2x.png'       # static faceplate 2x
+OUT_PREVIEW = f'{ROOT}/downloads/javry_vari_mu_preview.png'        # v1.1 live preview (2816 x 1408)
+QA = f'{ROOT}/tmp/varimu_ms_preview/qa_build'
+WORK = f'{ROOT}/tmp/varimu_ms_preview/work_build'
 
-# original assets found in the earlier plugins, copied into Resources/
-FACE_ALPHA = f'{RES}/face_emblem_alpha.png'                      # ink coverage of the portrait (from Javry Gold 2U panel)
-SIGN_ALPHA = f'{RES}/signature_jasonpark_alpha.png'              # trimmed alpha of the JasonPark signature (scratch/sig/sign_rgba.png)
-
-F_LOBSTER = f'{RES}/fonts/Lobster-Regular.ttf'                   # existing Jasonpark logo face (OFL)
+F_LOBSTER = f'{RES}/fonts/Lobster-Regular.ttf'
 F_SANS = '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf'
 F_SANSB = '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf'
 
-# ================================================================== shared geometry
-# --- VU meter dials (gear = gain reduction dB, 0 at right +58 deg, 16 at left -58 deg)
+K = 4                       # supersample px per design px for the vector / knob layer
+
+# ================================================================== source VU meter geometry (design px, before 70 % tile)
 METER_L = dict(x0=54.0, y0=112.0, x1=422.0, y1=294.5, cx=238.0, py=291.0)
 METER_R = dict(x0=985.0, y0=112.0, x1=1354.0, y1=294.5, cx=1169.5, py=291.0)
 DIAL_R = 143.0
 DIAL_HALF_DEG = 58.0
 DIAL_MAX_DB = 16.0
 
+# ================================================================== layout geometry (design px) - mirrors PluginEditor.h
+PLATE = (336.0, 86.0, 1072.0, 668.0)          # x0, y0, x1, y1
+PLATE_R = 5.0
+COLS = [428.0, 566.0, 704.0, 842.0, 980.0]    # knob columns (spacing 138)
+KNOB_R = 46.0                                 # knob body radius
+TICK_IN = KNOB_R + 4.0
+TICK_OUT = KNOB_R + 13.5
+TICK_OUT_MAJ = KNOB_R + 17.0
+STEP_LABEL_R = 78.0
+
+ROW1_CY = 228.0
+ROW2_CY = 472.0
+TITLE_Y = {1: 116.0, 2: 366.0}
+SUB_Y = {1: 134.5, 2: 385.0}
+VALUE_Y = {1: 320.0, 2: 566.0}
+
+F_TITLE = 16.8
+TRACK_TITLE = -0.3
+F_SUB = 14.5
+F_VALUE = 18.0
+F_STEP = 16.5
+
+RULE_Y = 589.0
+TOG_COLS = [448.0, 618.0, 788.0, 958.0]
+TOG_LED_Y = 601.0
+TOG_TITLE_Y = 619.0
+TOG_SLOT_Y = 644.0
+TOG_HALF_W = 30.0
+TOG_HALF_H = 11.0
+TOG_BALL_R = 9.5
+TOG_BALL_DX = 23.0
+F_TOG_TITLE = 17.0
+F_TOG_LBL = 14.5
+
+SCREWS = [(351.0, 101.0), (1057.0, 101.0), (351.0, 653.0), (1057.0, 653.0)]
+SCREW_R = 7.2
+
+METER_L_CROP = (24.0, 91.5, 443.5, 425.5)     # housing bbox in the source photo (design px)
+METER_R_CROP = (963.0, 91.5, 1384.0, 425.5)
+METER_SCALE = 0.70
+METER_CX = (174.0, 1234.0)
+METER_TOP = 230.0
+LABEL_CY = 490.0
+F_LOGO = 28.0
+PREVIEW_NEEDLES = [3.2, 2.4]                  # Mid GR, Side GR shown in the preview state
+
+# header (design px)
+HEAD_X0, HEAD_X1 = 538.0, 868.0
+HEAD_Y0, HEAD_Y1 = 18.0, 84.5
+LOGO_SIZE = 58.0
+LOGO_STRETCH = 1.18
+LOGO_TOP = 7.0
+CAP_SIZE = 16.0
+CAP_TRACK = 2.0
+CAP_CY = 74.0
+
+COL_TITLE = (233, 234, 242)
+COL_SUB = (203, 206, 218)
+COL_VALUE = (241, 241, 247)
+COL_STEP = (224, 226, 235)
+COL_TOG_TITLE = (225, 227, 236)
+COL_TOG_LBL = (205, 208, 220)
+COL_TICK = (236, 237, 244)
+
+# knob states: (id, col, row, kind, t_or_index, value text)
+KNOBS = [
+    ('midRecovery', 0, 1, 'disc', 2, '0.6 s'),
+    ('midOutput',   1, 1, 'cont', (0.0 + 12.0) / 36.0, '0.0 dB'),
+    ('dualInput',   2, 1, 'cont', 3.0 / 12.0, '+3.0 dB'),
+    ('sideOutput',  3, 1, 'cont', (0.0 + 12.0) / 36.0, '0.0 dB'),
+    ('sideRecovery', 4, 1, 'disc', 3, '4 s'),
+    ('midThresh',   0, 2, 'cont', (-10.0 + 40.0) / 46.0, '-10.0 dB'),
+    ('midAttack',   1, 2, 'cont', (30.0 - 25.0) / 45.0, '30 ms'),
+    ('dryWet',      2, 2, 'cont', 1.0, '100 %'),
+    ('sideAttack',  3, 2, 'cont', (50.0 - 25.0) / 45.0, '50 ms'),
+    ('sideThresh',  4, 2, 'cont', (-16.0 + 40.0) / 46.0, '-16.0 dB'),
+]
+ROW_TITLES = {
+    1: ['MID RECOVERY', 'MID OUTPUT', 'DUAL INPUT', 'SIDE OUTPUT', 'SIDE RECOVERY'],
+    2: ['MID THRESHOLD', 'MID ATTACK', 'DRY / WET', 'SIDE ATTACK', 'SIDE THRESHOLD'],
+}
+ROW_SUBS = {
+    1: [None, '-12...+24 dB', '0...+12 dB', '-12...+24 dB', None],
+    2: ['-40...+6 dB', '25 - 70 ms', '0 - 100 %', '25 - 70 ms', '-40...+6 dB'],
+}
+RECOVERY_LABELS = [('0.2', -135.0), ('0.4', -63.0), ('0.6', 0.0), ('4', 63.0), ('8', 135.0)]
+
+# toggles: (id, title, left label, right label, preview state_on(bool), led argb)
+TOGGLES = [
+    ('link',   'LINK',             'OFF', 'ON',    True,  0xff7df0c0),
+    ('hpSc',   'HP SC - 100 Hz',   'OFF', 'ON',    True,  0xffffc76b),
+    ('tbar',   'STD / T-BAR',      'STD', 'T-BAR', False, 0xffffa06e),
+    ('bypass', 'BYPASS',           'OFF', 'ON',    False, 0xffff5c4a),
+]
+
+LAYER_BOX = (328.0, 78.0, 1080.0, 676.0)      # 4x vector layer region
 
 def dial_angle(gr):
     """deg, 0 = up, positive clockwise.  0 dB -> +58 deg (right), 16 dB -> -58 deg (left)."""
@@ -64,280 +169,16 @@ def arc_pt(cx, cy, r, deg):
     return cx + r * math.sin(a), cy - r * math.cos(a)
 
 
-# --- ten knobs on the centre plate (measured from the photo)
-KNOBS = [
-    # (col, row, id, cx, cy, discrete)
-    ('recoveryL', 0, 0, 509.8, 178.2, True),
-    ('outputL',   1, 0, 607.2, 177.2, False),
-    ('dualInput', 2, 0, 704.2, 179.2, False),
-    ('outputR',   3, 0, 801.2, 177.8, False),
-    ('recoveryR', 4, 0, 898.5, 178.2, True),
-    ('thresholdL', 0, 1, 509.5, 397.5, False),
-    ('attackL',    1, 1, 606.2, 396.8, False),
-    ('mix',        2, 1, 703.5, 397.8, False),
-    ('attackR',    3, 1, 801.2, 395.8, False),
-    ('thresholdR', 4, 1, 898.2, 396.8, False),
-]
-KNOB_PTR_R0 = 2.6
-KNOB_PTR_R1 = 20.6
-KNOB_PTR_W = 3.2
-KNOB_CAP_R = 23.0
+def lum_of(a):
+    return a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
 
-# value read-out row centres (measured from the printed values in the photo)
-VALUE_Y = {0: 224.0, 1: 439.5}
-VALUE_FONT_H = 11.2
 
-# --- seven toggle switches
-TOGGLES = [
-    # (id, x, slot_y, led_y, ledArgb)
-    ('limit',    560.0, 283.5, 257.0, 0xffffb248),
-    ('midSide',  849.0, 283.5, 257.0, 0xffc9b6ff),
-    ('link',     560.0, 516.5, 487.0, 0xff7df0c0),
-    ('autoGain', 705.5, 516.5, 487.0, 0xff8fe8ff),
-    ('hpSc',     849.0, 516.5, 487.0, 0xffffc76b),
-    ('tbar',     560.0, 590.0, 561.5, 0xffffa06e),
-    ('bypass',   849.0, 590.0, 561.5, 0xffff5c4a),
-]
-TOG_HALF_W = 20.5
-TOG_HALF_H = 7.5
-TOG_BALL_R = 6.8
-TOG_BALL_DX = 16.5
-
-# --- channel LEDs: (not present on the dark-navy photo) -> keep off-screen? no: use the meter glasses corners? (unused)
-
-# ================================================================== helpers
 def load_canvas():
     im = Image.open(SRC).convert('RGB')
     assert im.size == (W, H), im.size
     return np.asarray(im.resize((W * S, H * S), Image.LANCZOS)).astype(np.float32)
 
 
-def font(path, px):
-    return ImageFont.truetype(path, int(round(px * S)))
-
-
-def text_w(fnt, s, spacing=0.0):
-    if not s:
-        return 0.0
-    if spacing == 0:
-        return fnt.getlength(s)
-    return sum(fnt.getlength(ch) + spacing * S for ch in s) - spacing * S
-
-
-def stamp_text_ink_center(base_rgba, cx, cy, s, fnt, fill, spacing=0.0, alpha=255):
-    """Draw text so that the CENTRE OF ITS INK BBOX lands exactly on (cx, cy)."""
-    tw, th = int(420 * S), int(90 * S)
-    mask = Image.new('L', (tw, th), 0)
-    md = ImageDraw.Draw(mask)
-    asc, desc = fnt.getmetrics()
-    wlen = text_w(fnt, s, spacing)
-    if spacing == 0:
-        md.text((10 * S, 20 * S - (asc + desc) / 2.0 + asc), s, font=fnt, fill=255)
-    else:
-        ccx = 10 * S
-        for ch in s:
-            md.text((ccx, 20 * S - (asc + desc) / 2.0 + asc), ch, font=fnt, fill=255)
-            ccx += fnt.getlength(ch) + spacing * S
-    m = np.asarray(mask).astype(np.float32) / 255.0
-    ys, xs = np.where(m > 0.05)
-    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-    sub = m[y0:y1, x0:x1]
-    lay = np.dstack([np.full_like(sub, fill[0]), np.full_like(sub, fill[1]), np.full_like(sub, fill[2]),
-                     np.clip(sub * alpha, 0, 255)]).astype(np.uint8)
-    X = int(round(cx * S - (x1 - x0) / 2.0))
-    Y = int(round(cy * S - (y1 - y0) / 2.0))
-    base_rgba.alpha_composite(Image.fromarray(lay, 'RGBA'), (X, Y))
-    return base_rgba
-
-
-def draw_text(draw, x, y, s, fnt, fill, anchor='mm', spacing=0.0, alpha=255):
-    """x,y design px; anchor 'mm' centre, 'lm' left-middle, 'rm' right-middle."""
-    w = text_w(fnt, s, spacing)
-    asc, desc = fnt.getmetrics()
-    tx = x * S
-    if anchor[0] == 'm':
-        tx -= w / 2.0
-    elif anchor[0] == 'r':
-        tx -= w
-    ty = y * S - (asc + desc) / 2.0
-    col = (fill[0], fill[1], fill[2], alpha)
-    if spacing == 0:
-        draw.text((tx, ty), s, font=fnt, fill=col)
-    else:
-        cx = tx
-        for ch in s:
-            draw.text((cx, ty), ch, font=fnt, fill=col)
-            cx += fnt.getlength(ch) + spacing * S
-
-
-def brushed_fill(arr, x0, y0, x1, y1, src_dx=None, feather=3.0, seed=5):
-    """Row-wise horizontal fill of a rect (design px): every row is linearly interpolated
-    between the clean columns just outside the rect, so the horizontal brushed-metal
-    streaks run straight through.  feather = soft blend of the top/bottom rows."""
-    X0, Y0, X1, Y1 = int(round(x0 * S)), int(round(y0 * S)), int(round(x1 * S)), int(round(y1 * S))
-    w = X1 - X0
-    out = arr.copy()
-    fpx = max(1, int(round(feather * S)))
-    pad = int(7 * S)
-    ramp = np.linspace(0, 1, fpx + 2, dtype=np.float32)[1:-1]
-    wy = np.ones(Y1 - Y0, np.float32)
-    wy[:fpx] = ramp
-    wy[-fpx:] = ramp[::-1]
-    rng = np.random.default_rng(seed)
-    t = np.linspace(0, 1, w, dtype=np.float32)[:, None]
-    for yy in range(Y0, Y1):
-        L = arr[yy, X0 - pad:X0 - 1].mean(axis=0)
-        R = arr[yy, X1 + 2:X1 + 1 + pad].mean(axis=0)
-        fill = L[None, :] * (1 - t) + R[None, :] * t
-        # fine brushed grain: per-row jitter + per-pixel noise
-        fill = fill + rng.normal(0.0, 1.0, (1, 1)).astype(np.float32) + rng.normal(0.0, 0.9, (w, 1)).astype(np.float32)
-        wv = wy[yy - Y0]
-        out[yy, X0:X1] = arr[yy, X0:X1] * (1 - wv) + fill * wv
-    return out
-
-
-def rect_fill(arr, x0, y0, x1, y1, exclude_circle=None, seed=1, grain=1.0):
-    """Smooth 2-D push-pull fill of a rect (design px) + brushed grain.
-    Fills from ALL four sides, so soft shadows / gradients around the erased mark survive."""
-    X0, Y0, X1, Y1 = int(round(x0 * S)), int(round(y0 * S)), int(round(x1 * S)), int(round(y1 * S))
-    mask = np.zeros(arr.shape[:2], bool)
-    mask[Y0:Y1, X0:X1] = True
-    if exclude_circle is not None:
-        cx, cy, r = exclude_circle
-        yy, xx = np.mgrid[Y0:Y1, X0:X1].astype(np.float32)
-        d2 = ((xx + 0.5) / S - cx) ** 2 + ((yy + 0.5) / S - cy) ** 2
-        mask[Y0:Y1, X0:X1] &= (d2 > r * r)
-    out = pyramid_fill(arr, mask, noise=0.0, seed=seed)
-    rng = np.random.default_rng(seed + 101)
-    h, w = Y1 - Y0, X1 - X0
-    n = rng.normal(0.0, 1.3, (h, 1, 1)).astype(np.float32) + rng.normal(0.0, 0.9, (h, w, 1)).astype(np.float32)
-    sub = out[Y0:Y1, X0:X1]
-    m = mask[Y0:Y1, X0:X1]
-    sub[m] = sub[m] + n[m] * grain
-    return out
-
-
-def pyramid_fill(arr, mask, noise=0.0, seed=1):
-    """Smooth push-pull inpaint of masked pixels (mask: bool HxW, True = fill)."""
-    img = arr.astype(np.float32)
-    m = mask.astype(np.float32)                     # 1 = hole
-    valid = 1.0 - m
-    # build pyramid
-    pyr = []
-    v = valid.copy()
-    cur = img * v[..., None]
-    pyr.append((cur, v))
-    while min(v.shape) > 4:
-        cur = cv2.resize(cur, (max(1, cur.shape[1] // 2), max(1, cur.shape[0] // 2)), interpolation=cv2.INTER_AREA)
-        v = cv2.resize(v, (max(1, v.shape[1] // 2), max(1, v.shape[0] // 2)), interpolation=cv2.INTER_AREA)
-        cur = cur * 0 + cur  # already weighted
-        pyr.append((cur, v))
-    # top-down
-    cur, v = pyr[-1]
-    filled = cur / np.maximum(v[..., None], 1e-4)
-    # where still invalid at coarsest level, use plain mean
-    mean = img[valid > 0.5].mean(axis=0) if (valid > 0.5).any() else np.zeros(3, np.float32)
-    bad = (v < 1e-3)
-    filled[bad] = mean
-    for lv in range(len(pyr) - 2, -1, -1):
-        cur, v = pyr[lv]
-        h, w = v.shape
-        up = cv2.resize(filled, (w, h), interpolation=cv2.INTER_LINEAR)
-        own = cur / np.maximum(v[..., None], 1e-4)
-        wv = np.clip(v, 0, 1)[..., None]
-        filled = own * wv + up * (1 - wv)
-    out = img.copy()
-    out[mask] = filled[mask]
-    if noise > 0:
-        rng = np.random.default_rng(seed)
-        n = rng.normal(0, noise, size=(mask.sum(), 1)).astype(np.float32)
-        out[mask] += n
-    return out
-
-
-def brushed_fill_mask_smart(arr, mask):
-    """Fill arbitrary (text-ish) mask: horizontal row interpolation (brushed) + gentle blend."""
-    out = arr.copy()
-    ys = np.where(mask.any(axis=1))[0]
-    for yy in ys:
-        xs = np.where(mask[yy])[0]
-        # split into runs
-        runs = []
-        st = xs[0]; prev = xs[0]
-        for x in xs[1:]:
-            if x == prev + 1:
-                prev = x
-            else:
-                runs.append((st, prev)); st = x; prev = x
-        runs.append((st, prev))
-        for a, b in runs:
-            pad = int(5 * S)
-            L = out[yy, max(0, a - pad):a - 1].mean(axis=0) if a > pad else arr[yy, a - 1]
-            R = out[yy, b + 2:b + 1 + pad].mean(axis=0) if b + 1 + pad < arr.shape[1] else arr[yy, b + 1]
-            n = b - a + 1
-            t = np.linspace(0, 1, n, dtype=np.float32)[:, None]
-            out[yy, a:b + 1] = L[None, :] * (1 - t) + R[None, :] * t
-    return out
-
-
-def lum_of(a):
-    return a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
-
-
-# ================================================================== 1. top logo
-def step_top_logo(arr):
-    # erase the photo's serif "JASONPARK" (photo: x 590..818, y 25..59)
-    arr = rect_fill(arr, 584.0, 17.0, 824.0, 63.0, seed=21)
-
-    # ---- "Jasonpark" in the existing Lobster face (same as Javry Gold / EQ-01 top logo)
-    FSZ = 44.0
-    fnt = font(F_LOBSTER, FSZ)
-    s = 'Jasonpark'
-    tw, th = int(340 * S), int(96 * S)
-    mask = Image.new('L', (tw, th), 0)
-    md = ImageDraw.Draw(mask)
-    asc, desc = fnt.getmetrics()
-    wlen = fnt.getlength(s)
-    md.text((tw / 2 - wlen / 2, th / 2 - (asc + desc) / 2), s, font=fnt, fill=255)
-    m = np.asarray(mask).astype(np.float32) / 255.0
-    ys, xs = np.where(m > 0.02)
-    ink_t, ink_b = ys.min(), ys.max()          # ink rows inside the mask
-    # place the ink so it sits between the chassis top edge and the caption line (y 66)
-    target_top = 16.0
-    Y_off = int(round(target_top * S - ink_t))
-    X_off = int(round(704.0 * S - (xs.min() + xs.max() + 1) / 2.0))
-
-    base = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
-
-    # soft dark drop shadow below-right
-    sh = np.zeros((th, tw, 4), np.float32)
-    sh[..., 0:3] = 6
-    sh[..., 3] = np.clip(m * 255.0, 0, 255)
-    sh_img = Image.fromarray(sh.astype(np.uint8), 'RGBA').filter(ImageFilter.GaussianBlur(1.6 * S * 0.5))
-    base.alpha_composite(sh_img, (X_off + int(1.4 * S), Y_off + int(2.2 * S)))
-
-    # engraved dark keyline around the glyphs
-    ed = cv2.GaussianBlur(m, (0, 0), 0.7 * S)
-    ring = np.clip(cv2.dilate((ed > 0.35).astype(np.float32), np.ones((3, 3), np.uint8)) - (m > 0.3), 0, 1)
-    ring = cv2.GaussianBlur(ring, (0, 0), 0.4 * S)
-    kd = np.dstack([np.full_like(ring, 6), np.full_like(ring, 8), np.full_like(ring, 18), ring * 150.0]).astype(np.uint8)
-    base.alpha_composite(Image.fromarray(kd, 'RGBA'), (X_off, Y_off))
-
-    # silver fill: vertical gradient + top highlight band
-    yy = np.arange(th, dtype=np.float32)[:, None]
-    tt = np.clip((yy - ink_t) / max(1.0, (ink_b - ink_t)), 0, 1)
-    top_c = np.array([251, 252, 255], np.float32)
-    bot_c = np.array([176, 184, 208], np.float32)
-    col = top_c[None, None, :] * (1 - tt[..., None]) + bot_c[None, None, :] * tt[..., None]
-    col += (np.exp(-((tt - 0.28) / 0.10) ** 2) * 14.0)[..., None]
-    col = np.repeat(col, tw, axis=1)
-    fill = np.dstack([np.clip(col, 0, 255), m * 255.0]).astype(np.uint8)
-    base.alpha_composite(Image.fromarray(fill, 'RGBA'), (X_off, Y_off))
-    arr = np.asarray(base.convert('RGB')).astype(np.float32)
-    return arr
-
-
-# ================================================================== 2. VU meters
 def _paper_grain(h, w, seed, amp=1.3, row_amp=0.5, fiber_amp=0.7):
     """Vintage ivory paper grain: fine per-pixel noise + faint horizontal fibre streaks."""
     rng = np.random.default_rng(seed)
@@ -657,124 +498,6 @@ def draw_meter_dial(base_rgba, m, seed=11):
     return out
 
 
-def step_meters(base_rgba):
-    arr = np.asarray(base_rgba.convert('RGB')).astype(np.float32)
-    for name, m in (('L', METER_L), ('R', METER_R)):
-        arr = rebuild_glass_face(arr, m, seed=11 if name == 'L' else 17)
-    cleaned = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
-    cleaned.save(f'{WORK}/meters_clean.png')
-    for name, m in (('L', METER_L), ('R', METER_R)):
-        cleaned = draw_meter_dial(cleaned, m, seed=11 if name == 'L' else 17)
-    return cleaned
-
-
-# ================================================================== 3. centre plate
-def knob_pointer_mask(arr, cx, cy, r=KNOB_CAP_R - 0.5):
-    X0, X1 = int((cx - r) * S), int((cx + r) * S) + 1
-    Y0, Y1 = int((cy - r) * S), int((cy + r) * S) + 1
-    sub = arr[Y0:Y1, X0:X1]
-    lum = lum_of(sub)
-    yy, xx = np.mgrid[Y0:Y1, X0:X1].astype(np.float32)
-    dist = np.sqrt(((xx + 0.5) / S - cx) ** 2 + ((yy + 0.5) / S - cy) ** 2)
-    med = cv2.medianBlur(lum.astype(np.uint8), 31).astype(np.float32)
-    ptr = (lum > med + 38) & (dist < r)
-    ptr = cv2.dilate(ptr.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(2.6 * S) | 1, int(2.6 * S) | 1)))
-    full = np.zeros(arr.shape[:2], bool)
-    full[Y0:Y1, X0:X1] = ptr > 0
-    return full
-
-
-def draw_slot(lay, tx, sy):
-    """Empty toggle slot recess (stadium): dark vertical gradient + bottom rim highlight."""
-    bx0, by0, bx1, by1 = tx - TOG_HALF_W, sy - TOG_HALF_H, tx + TOG_HALF_W, sy + TOG_HALF_H
-    wpx, hpx = int(round((bx1 - bx0) * S)), int(round((by1 - by0) * S))
-    v = np.linspace(0, 1, hpx, dtype=np.float32)[:, None]
-    c0 = np.array([9, 9, 14], np.float32)
-    c1 = np.array([26, 26, 33], np.float32)
-    c2 = np.array([46, 46, 57], np.float32)
-    col = np.where(v < 0.55, c0[None, :] * (1 - v / 0.55) + c1[None, :] * (v / 0.55),
-                   c1[None, :] * (1 - (v - 0.55) / 0.45) + c2[None, :] * ((v - 0.55) / 0.45))
-    gimg = Image.fromarray(np.clip(np.repeat(col[:, None, :], wpx, axis=1), 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
-    rmask = Image.new('L', (wpx, hpx), 0)
-    ImageDraw.Draw(rmask).rounded_rectangle([0, 0, wpx - 1, hpx - 1], radius=int(TOG_HALF_H * S), fill=255)
-    lay.paste(gimg, (int(round(bx0 * S)), int(round(by0 * S))), rmask)
-    # rim highlight on the lower edge (bright, fading at the left end like the photo)
-    rim = Image.new('RGBA', lay.size, (0, 0, 0, 0))
-    rd = ImageDraw.Draw(rim)
-    rd.rounded_rectangle([bx0 * S, by0 * S, bx1 * S, by1 * S], radius=TOG_HALF_H * S,
-                         outline=(206, 208, 224, 200), width=int(round(1.35 * S)))
-    ra = np.asarray(rim).astype(np.float32)
-    Yg = np.arange(lay.size[1], dtype=np.float32)[:, None] / S
-    Xg = np.arange(lay.size[0], dtype=np.float32)[None, :] / S
-    fade_y = np.clip((Yg - (sy + 1.0)) / 3.2, 0, 1)
-    fade_x = np.clip((Xg - (tx - 14.0)) / 10.0, 0, 1)
-    ra[..., 3] *= (fade_y * fade_x)
-    rim = Image.fromarray(np.clip(ra, 0, 255).astype(np.uint8), 'RGBA')
-    lay.alpha_composite(rim)
-    # top inner shadow
-    d = ImageDraw.Draw(lay)
-    d.rounded_rectangle([(tx - TOG_HALF_W + 1.0) * S, (sy - TOG_HALF_H + 0.4) * S,
-                         (tx + TOG_HALF_W - 1.0) * S, (sy - TOG_HALF_H + 3.4) * S],
-                        radius=3.0 * S, fill=(0, 0, 0, 150))
-    # soft shadow thrown on the plate just under the slot
-    sh = Image.new('RGBA', lay.size, (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sh)
-    sd.rounded_rectangle([(tx - TOG_HALF_W + 1) * S, (sy + TOG_HALF_H - 1.5) * S,
-                          (tx + TOG_HALF_W - 1) * S, (sy + TOG_HALF_H + 3.5) * S],
-                         radius=4 * S, fill=(2, 2, 8, 150))
-    sh = sh.filter(ImageFilter.GaussianBlur(1.6 * S))
-    lay.alpha_composite(sh)
-
-
-def step_plate(base_rgba):
-    arr = np.asarray(base_rgba.convert('RGB')).astype(np.float32)
-
-    # ---- (a) erase the baked white knob pointers
-    pm = np.zeros(arr.shape[:2], bool)
-    for (kid, col, row, cx, cy, disc) in KNOBS:
-        pm |= knob_pointer_mask(arr, cx, cy)
-    arr = pyramid_fill(arr, pm, noise=1.0, seed=3)
-    Image.fromarray((pm * 255).astype(np.uint8)).save(f'{QA}/mask_knob_pointers.png')
-
-    # ---- (b) erase printed value read-outs (live values are drawn by the editor)
-    for (kid, col, row, cx, cy, disc) in KNOBS:
-        if row == 0:
-            arr = rect_fill(arr, cx - 28.0, 215.5, cx + 28.0, 231.5, seed=int(cx))
-        else:
-            arr = rect_fill(arr, cx - 31.0, 431.5, cx + 31.0, 446.5, seed=int(cx))
-
-    # ---- (c) RECOVERY step label typo: "2" -> "8" (left & right)
-    for (gx, gy) in ((543.3, 212.8), (929.3, 212.8)):
-        arr = rect_fill(arr, gx - 4.3, gy - 4.6, gx + 5.2, gy + 5.4, seed=int(gx))
-
-    # ---- (d) HP SC caption typo: "HP SC - 100 fIz" -> "HP SC - 100 Hz"
-    arr = rect_fill(arr, 806.0, 493.8, 890.0, 508.5, exclude_circle=(849.0, 487.0, 8.6), seed=77)
-
-    # ---- (e) toggle levers: erase baked chrome ball + slot, rebuild the empty recess
-    for (tid, tx, sy, ly, argb) in TOGGLES:
-        arr = rect_fill(arr, tx - 27.0, sy - 9.5, tx + 25.0, sy + 24.0, seed=int(tx))
-
-    out = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
-    out.save(f'{WORK}/plate_clean.png')
-
-    # ---- draw the new slot recesses, the "8" labels and the fixed HP caption
-    lay = Image.new('RGBA', out.size, (0, 0, 0, 0))
-    for (tid, tx, sy, ly, argb) in TOGGLES:
-        draw_slot(lay, tx, sy)
-    out = Image.alpha_composite(out, lay)
-
-    # step labels "8" (centred on the ink of the erased "2", same cap height / tone as "0.2" / "0.4")
-    f_step = font(F_SANSB, 11.6)
-    for (gx, gy) in ((543.3, 212.8), (929.3, 212.8)):
-        out = stamp_text_ink_center(out, gx, gy, '8', f_step, (202, 204, 214))
-
-    # HP SC caption
-    f_cap = font(F_SANSB, 10.2)
-    out = stamp_text_ink_center(out, 847.5, 499.6, 'HP SC - 100 Hz', f_cap, (222, 222, 234), spacing=0.12)
-    return out
-
-
-# ================================================================== 4. watermark, face, signature
 def step_watermark(base_rgba):
     """Remove the bottom-right diamond watermark (✦) with zero trace.
 
@@ -836,80 +559,649 @@ def step_watermark(base_rgba):
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
 
 
-def extract_face_alpha():
-    """Ink coverage (0..1) of the drawn portrait (Resources/face_emblem_alpha.png,
-    extracted from the Javry Gold Saturator 2U panel: Resources/face_emblem_source.png)."""
-    return np.asarray(Image.open(FACE_ALPHA).convert('L')).astype(np.float32) / 255.0
+def text_mask(text, font_path, size_d, spacing_d=0.0, k=K):
+    """Rasterise text with per-char tracking, return (float mask cropped to ink bbox)."""
+    fnt = ImageFont.truetype(font_path, int(round(size_d * k)))
+    asc, desc = fnt.getmetrics()
+    widths = [fnt.getlength(ch) for ch in text]
+    total = sum(widths) + spacing_d * k * max(0, len(text) - 1)
+    img = Image.new('L', (int(total) + 12 * k, asc + desc + 12 * k), 0)
+    d = ImageDraw.Draw(img)
+    x = 6.0 * k
+    for ch, w in zip(text, widths):
+        d.text((x, 6.0 * k), ch, font=fnt, fill=255)
+        x += w + spacing_d * k
+    a = np.asarray(img)
+    ys, xs = np.where(a > 6)
+    return a[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32) / 255.0
 
 
-def extract_sign_alpha():
-    """Alpha of the JasonPark signature (Resources/signature_jasonpark_source.png ->
-    trimmed alpha in Resources/signature_jasonpark_alpha.png)."""
-    return np.asarray(Image.open(SIGN_ALPHA).convert('L')).astype(np.float32) / 255.0
+def sdf_rrect(X, Y, x0, y0, x1, y1, r):
+    xc, yc = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    hw, hh = (x1 - x0) / 2.0, (y1 - y0) / 2.0
+    dx = np.abs(X - xc) - (hw - r)
+    dy = np.abs(Y - yc) - (hh - r)
+    return np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - r
 
 
-def stamp_alpha(base_rgba, alpha, cx, cy, height_px, color_top, color_bot, shadow=True, emboss=True):
-    """Resize alpha to height_px (design px) preserving aspect and composite as silk-screen print."""
-    ha, wa = alpha.shape
-    th, tw = int(round(height_px * S)), int(round(wa * (height_px / ha)))
-    al = cv2.resize(alpha.astype(np.float32), (tw, th), interpolation=cv2.INTER_AREA)
-    yy = np.linspace(0, 1, th, dtype=np.float32)[:, None, None]
-    col = np.array(color_top, np.float32) * (1 - yy) + np.array(color_bot, np.float32) * yy
-    col = np.repeat(col, tw, axis=1)
+def header_erase(arr, x0, y0, x1, y1, feather=(9.0, 3.0, 9.0, 1.5), seed=31):
+    """Replace the old header lettering band with a matched brushed-navy fill.
+    base = per-row linear interpolation of the clean columns just outside the rect,
+    + horizontal streak texture whose correlation/amplitude were measured on the neighbouring
+    chassis (row-mean std ~2.3, residual std ~3.5 after the fill), so no smooth 'patch' shows."""
+    X0, Y0, X1, Y1 = [int(round(v * S)) for v in (x0, y0, x1, y1)]
+    h2, w2 = Y1 - Y0, X1 - X0
+    pad = int(round(22 * S))
+    Lcol = arr[Y0:Y1, X0 - pad:X0 - 2].mean(axis=1).astype(np.float32)     # (h2, 3)
+    Rcol = arr[Y0:Y1, X1 + 2:X1 + pad].mean(axis=1).astype(np.float32)
+    Lcol = cv2.GaussianBlur(Lcol[:, None, :], (0, 0), sigmaX=0.01, sigmaY=1.4 * S).reshape(h2, 3)
+    Rcol = cv2.GaussianBlur(Rcol[:, None, :], (0, 0), sigmaX=0.01, sigmaY=1.4 * S).reshape(h2, 3)
+    tx = np.linspace(0.0, 1.0, w2, dtype=np.float32)[None, :, None]
+    base = Lcol[:, None, :] * (1 - tx) + Rcol[:, None, :] * tx
 
-    X0 = int(round(cx * S - tw / 2))
-    Y0 = int(round(cy * S - th / 2))
+    rng = np.random.default_rng(seed)
 
-    base = base_rgba.copy()
-    if shadow:
-        sh = np.zeros((th + 12, tw + 12, 4), np.float32)
-        sh[6:6 + th, 6:6 + tw, 0:3] = 4
-        sh[6:6 + th, 6:6 + tw, 3] = np.clip(al * 0.62, 0, 1) * 255
-        sh_img = Image.fromarray(sh.astype(np.uint8), 'RGBA').filter(ImageFilter.GaussianBlur(1.1 * S * 0.6))
-        base.alpha_composite(sh_img, (X0 - 6 + int(1.2 * S), Y0 - 6 + int(1.5 * S)))
+    def norm_noise(sx, sy):
+        n = rng.normal(0, 1, (h2, w2)).astype(np.float32)
+        n = cv2.GaussianBlur(n, (0, 0), sigmaX=sx * S, sigmaY=sy * S)
+        return n / (n.std() + 1e-6)
 
-    if emboss:
-        hl = np.zeros((th + 8, tw + 8, 4), np.float32)
-        hl[4:4 + th, 4:4 + tw, 0:3] = 255
-        hl[4:4 + th, 4:4 + tw, 3] = np.clip(al * 0.30, 0, 1) * 255
-        hl_img = Image.fromarray(hl.astype(np.uint8), 'RGBA').filter(ImageFilter.GaussianBlur(0.5 * S * 0.6))
-        base.alpha_composite(hl_img, (X0 - 4 - int(0.5 * S), Y0 - 4 - int(0.6 * S)))
+    streak = 2.0 * norm_noise(14.0, 0.55) + 1.5 * norm_noise(40.0, 0.4)
+    rowjit = rng.normal(0, 1.6, (h2, 1)).astype(np.float32)
+    pix = rng.normal(0, 1.5, (h2, w2)).astype(np.float32)
+    tex = streak + rowjit + pix
+    fill = base + tex[..., None] * np.array([1.0, 1.0, 1.03], np.float32)
 
-    layer = np.dstack([np.clip(col, 0, 255), np.clip(al, 0, 1) * 255.0]).astype(np.uint8)
-    base.alpha_composite(Image.fromarray(layer, 'RGBA'), (X0, Y0))
-    return base
-
-
-def step_face_sign(base_rgba):
-    fa = extract_face_alpha()
-    sa = extract_sign_alpha()
-    Image.fromarray((fa * 255).astype(np.uint8)).save(f'{WORK}/face_alpha.png')
-    Image.fromarray((sa * 255).astype(np.uint8)).save(f'{WORK}/sign_alpha.png')
-
-    # left VU meter bottom -> face emblem (silver silk-screen)
-    base_rgba = stamp_alpha(base_rgba, fa, 238.0, 556.0, 176.0,
-                            (240, 242, 250), (204, 210, 228), shadow=True, emboss=True)
-    # right VU meter bottom -> JasonPark signature
-    base_rgba = stamp_alpha(base_rgba, sa, 1169.5, 556.0, 112.0,
-                            (244, 245, 252), (208, 212, 230), shadow=True, emboss=True)
-    return base_rgba
+    xd = (np.arange(X0, X1) + 0.5) / S
+    yd = (np.arange(Y0, Y1) + 0.5) / S
+    xl, xt, xr, xb = feather
+    ax = np.clip((xd - x0) / xl, 0, 1) * np.clip((x1 - xd) / xr, 0, 1)
+    ay = np.clip((yd - y0) / xt, 0, 1) * np.clip((y1 - yd) / xb, 0, 1)
+    a = (ay[:, None] * ax[None, :]).astype(np.float32)
+    a = a * a * (3 - 2 * a)
+    a = a[..., None]
+    arr[Y0:Y1, X0:X1] = arr[Y0:Y1, X0:X1] * (1 - a) + fill * a
+    return arr
 
 
-# ================================================================== 5. live preview
-def render_preview(base_rgba, state):
-    """Draw the live elements (needles, knob pointers, values, toggle balls, LEDs) on an RGBA copy."""
-    img = base_rgba.copy()
-    lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(lay)
+def step_logo_and_caption(arr):
+    """v2 header: erase the source serif logo + subtitle band with a matched brushed fill,
+    then stamp (1) a larger, horizontally stretched 'Jasonpark' silver Lobster emblem and
+    (2) the compact 16 px 'VARI-MU M-S COMPRESSOR' caption at knob-title scale."""
+    arr = header_erase(arr, HEAD_X0, HEAD_Y0, HEAD_X1, HEAD_Y1, seed=31)
+    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
 
-    # ---- VU needles: soft drop shadow -> tapered black needle -> glossy pivot cap
-    S4 = S * 2                                             # 4x design supersampling for AA edges
+    # --- big stretched "Jasonpark" (ink top anchored at LOGO_TOP, centred on x 704)
+    patch, ox, oy, w_in, h_in = silver_lobster_patch('Jasonpark', LOGO_SIZE, LOGO_STRETCH)
+    X = int(round(704.0 * S - ox))
+    Y = int(round(LOGO_TOP * S - (oy - h_in / 2.0)))
+    img.alpha_composite(patch, (X, Y))
+    print(f'header logo Jasonpark ink {w_in / S:.1f} x {h_in / S:.1f} design px (size {LOGO_SIZE}, stretch {LOGO_STRETCH})')
+
+    # --- compact caption "VARI-MU M-S COMPRESSOR"
+    cap = 'VARI-MU M-S COMPRESSOR'
+    mk = text_mask(cap, F_SANSB, CAP_SIZE, CAP_TRACK, k=K)          # 4x / design
+    hh, ww = mk.shape
+    mk2 = cv2.resize(mk, (int(round(ww * S / K)), int(round(hh * S / K))), interpolation=cv2.INTER_AREA)
+    h2, w2 = mk2.shape
+    tt = np.linspace(0.0, 1.0, h2, dtype=np.float32)[:, None]
+    top_c = np.array([240, 242, 250], np.float32)
+    bot_c = np.array([192, 197, 216], np.float32)
+    colr = top_c[None, :] * (1 - tt) + bot_c[None, :] * tt              # (h2, 3)
+    rgb = np.repeat(colr[:, None, :], w2, axis=1)
+    pad = int(round(3 * S))
+    pw_, ph_ = w2 + 2 * pad, h2 + 2 * pad
+    lay = np.zeros((ph_, pw_, 4), np.float32)
+    lay[pad:pad + h2, pad:pad + w2, :3] = rgb
+    lay[pad:pad + h2, pad:pad + w2, 3] = mk2 * 255.0
+    lay_img = Image.fromarray(np.clip(lay, 0, 255).astype(np.uint8), 'RGBA')
+    sh = np.zeros((ph_, pw_, 4), np.float32)
+    sh[pad:pad + h2, pad:pad + w2, :3] = [6, 7, 14]
+    sh[pad:pad + h2, pad:pad + w2, 3] = mk2 * 255.0 * 0.62
+    sh_img = Image.fromarray(sh.astype(np.uint8), 'RGBA').filter(ImageFilter.GaussianBlur(0.9 * S))
+    cap_img = Image.new('RGBA', (pw_, ph_), (0, 0, 0, 0))
+    cap_img.alpha_composite(sh_img, (int(round(0.8 * S)), int(round(1.3 * S))))
+    cap_img.alpha_composite(lay_img)
+    Xc = int(round(704.0 * S - (pad + w2 / 2.0)))
+    Yc = int(round(CAP_CY * S - (pad + h2 / 2.0)))
+    img.alpha_composite(cap_img, (Xc, Yc))
+    print(f'caption "{cap}" ink {w2 / S:.1f} x {h2 / S:.1f} design px (size {CAP_SIZE}, track {CAP_TRACK})')
+    arr = np.asarray(img.convert('RGB')).astype(np.float32)
+    return arr
+
+
+def chassis_fill(arr, x0, y0, x1, y1, feathers, seed=1):
+    """Replace a rect of the chassis with synthesised brushed navy matched to the photo:
+    base(x,y) = B(x) * f(y) where B = measured horizontal profile (rows 490..540, below the meters)
+    and f = measured vertical lighting factor; plus brushed streak texture."""
+    xl, xt, xr, xb = feathers
+    X0, Y0, X1, Y1 = int(round(x0 * S)), int(round(y0 * S)), int(round(x1 * S)), int(round(y1 * S))
+    h2, w2 = Y1 - Y0, X1 - X0
+
+    # horizontal profile B(x): median over clean chassis rows below the meters (490..540 design)
+    Bpx = np.median(arr[490 * S:540 * S, :, :], axis=0).astype(np.float32)     # (Wpx, 3)
+    # smooth slightly in x to avoid single-pixel scratches
+    Bpx = cv2.GaussianBlur(Bpx[None, :, :], (0, 0), sigmaX=4.0).reshape(-1, 3)
+    B = Bpx[X0:X1]                                                            # (w2, 3)
+
+    ys = (np.arange(Y0, Y1) + 0.5) / S                                        # design y per pixel row
+    yctrl = [82, 92, 104, 116, 130, 160, 190, 220, 250, 280, 310, 340, 370, 400, 430, 460, 490, 520, 550, 580, 610, 640, 670, 692]
+    fctrl = [1.62, 1.60, 1.54, 1.42, 1.34, 1.32, 1.25, 1.19, 1.16, 1.15, 1.16, 1.13, 1.14, 1.06, 1.04, 0.99, 0.92, 0.95, 0.95, 0.97, 0.95, 0.94, 0.84, 0.80]
+    f = np.interp(ys, yctrl, fctrl).astype(np.float32)                        # (h2,)
+    base = B[None, :, :] * f[:, None, None]                                   # (h2, w2, 3)
+
+    rng = np.random.default_rng(seed)
+    streak = rng.normal(0, 1, (h2, w2)).astype(np.float32)
+    streak = cv2.GaussianBlur(streak, (0, 0), sigmaX=5.0 * S, sigmaY=0.45 * S)
+    streak = streak / (streak.std() + 1e-6) * 1.2
+    rowjit = rng.normal(0, 1, (h2, 1)).astype(np.float32) * 0.8
+    pix = rng.normal(0, 1, (h2, w2)).astype(np.float32) * 0.8
+    tex = (streak + rowjit + pix)[..., None] * np.array([1.0, 1.0, 1.12], np.float32)
+
+    # mirror-tiled high-pass detail from the clean chassis band directly above the hole
+    # (same scratches / specks / brushed grain as the photo so the top seam disappears)
+    band_bot_px = Y0                                # = design y0
+    band_top_px = max(0, int(round((y0 - 26.0) * S)))
+    donor = arr[band_top_px:band_bot_px, X0:X1].astype(np.float32)
+    donor_hp = donor - cv2.GaussianBlur(donor, (0, 0), sigmaX=7.0 * S, sigmaY=5.0 * S)
+    B = donor.shape[0]
+    idx = np.arange(h2)
+    t = idx % B                                     # straight tile (no mirror -> no symmetry line at the seam)
+    detail = donor_hp[t]                            # (h2, w2, 3)
+    fill = base + tex + 0.92 * detail
+
+    # feather mask (design px widths inside each edge)
+    xd = (np.arange(X0, X1) + 0.5) / S
+    yd = (np.arange(Y0, Y1) + 0.5) / S
+    ax = np.clip((xd - x0) / max(xl, 1e-3), 0, 1) * np.clip((x1 - xd) / max(xr, 1e-3), 0, 1)
+    ay = np.clip((yd - y0) / max(xt, 1e-3), 0, 1) * np.clip((y1 - yd) / max(xb, 1e-3), 0, 1)
+    a = (ay[:, None] * ax[None, :]).astype(np.float32)
+    # smoothstep
+    a = a * a * (3 - 2 * a)
+    a = a[..., None]
+    arr[Y0:Y1, X0:X1] = arr[Y0:Y1, X0:X1] * (1 - a) + fill * a
+    return arr
+
+
+def build_plate(base_rgb):
+    """Return a new float RGB canvas with the expanded centre plate (surface + edge + shadow)."""
+    px0, py0, px1, py1 = PLATE
+    M = 8.0                                                  # working margin (shadow / rim light)
+    bx0, by0, bx1, by1 = px0 - M, py0 - M, px1 + M, py1 + M
+    X0, Y0, X1, Y1 = [int(round(v * S)) for v in (bx0, by0, bx1, by1)]
+    h2, w2 = Y1 - Y0, X1 - X0
+    X = ((np.arange(X0, X1) + 0.5) / S)[None, :]
+    Y = ((np.arange(Y0, Y1) + 0.5) / S)[:, None]
+
+    # --- plate base colour: measured row gradient of the original plate (clean rows)
+    yctrl = [86, 92, 104, 118, 150, 170, 210, 260, 300, 340, 400, 440, 480, 560, 630, 668]
+    ctrl = np.array([[84, 86, 100], [74, 76, 90], [70, 71, 83], [69, 70, 82], [67, 68, 80],
+                     [65, 66, 78], [58, 59, 71], [52, 53, 64], [49, 50, 61], [46, 47, 57],
+                     [40, 41, 51], [35, 36, 45], [34, 34, 43], [34, 34, 42], [33, 33, 41], [32, 32, 40]], np.float32)
+    yd = Y[:, 0]
+    col = np.stack([np.interp(yd, yctrl, ctrl[:, c]) for c in range(3)], axis=1)   # (h2, 3)
+    plate = np.repeat(col[:, None, :], w2, axis=1).astype(np.float32)
+    # gentle horizontal vignette
+    plate *= (1.0 - 0.045 * ((X - 704.0) / 368.0) ** 2)[..., None]
+
+    # --- brushed texture
+    rng = np.random.default_rng(77)
+    streak = rng.normal(0, 1, (h2, w2)).astype(np.float32)
+    streak = cv2.GaussianBlur(streak, (0, 0), sigmaX=6.0 * S, sigmaY=0.4 * S)
+    streak = streak / (streak.std() + 1e-6) * 1.9
+    rowjit = rng.normal(0, 1, (h2, 1)).astype(np.float32) * 0.9
+    pix = rng.normal(0, 1, (h2, w2)).astype(np.float32) * 0.9
+    plate += (streak + rowjit + pix)[..., None]
+
+    # --- rounded-rect mask + edge treatment
+    dist = sdf_rrect(X, Y, px0, py0, px1, py1, PLATE_R)
+    alpha = np.clip(0.5 - dist * S, 0, 1)[..., None]
+
+    # inner dark outline (first ~1.1 px) and inner top highlight (next ~1.6 px)
+    e_dark = np.clip(1.0 + dist / 1.0, 0, 1)
+    plate = plate * (1 - e_dark[..., None] * 0.78) + np.array([13, 13, 19], np.float32) * (e_dark[..., None] * 0.78)
+    top_w = np.clip((py0 + 12.0 - Y) / 8.0, 0, 1)
+    h_top = np.exp(-((dist + 1.9) / 0.65) ** 2) * top_w
+    plate += h_top[..., None] * np.array([50, 52, 66], np.float32)
+    side_w = np.clip((np.abs(X - 704.0) - 350.0) / 8.0, 0, 1)
+    h_side = np.exp(-((dist + 1.9) / 0.7) ** 2) * side_w
+    plate += h_side[..., None] * np.array([18, 19, 26], np.float32)
+    bot_w = np.clip((Y - (py1 - 8.0)) / 5.0, 0, 1)
+    plate += (np.exp(-((dist + 1.9) / 0.7) ** 2) * bot_w)[..., None] * np.array([-6, -6, -6], np.float32)
+
+    # --- compose: drop shadow -> bottom chamfer highlight -> plate
+    out = base_rgb.copy()
+    sub = out[Y0:Y1, X0:X1]
+
+    sh = np.clip(0.5 - (sdf_rrect(X, Y - 3.0, px0, py0, px1, py1, PLATE_R)) * S / 1.0, 0, 1).astype(np.float32)
+    sh = cv2.GaussianBlur(sh, (0, 0), sigmaX=4.6 * S, sigmaY=4.6 * S)
+    sh = np.clip(sh * 0.72, 0, 1)[..., None]
+    sub = sub * (1 - sh) + np.array([5, 5, 11], np.float32) * sh
+
+    # bright chamfer line just below the bottom edge
+    hl = np.exp(-((dist - 0.9) / 0.62) ** 2) * bot_w * (1 - alpha[..., 0])
+    sub = sub * (1 - 0.75 * hl[..., None]) + np.array([112, 116, 136], np.float32) * (0.75 * hl[..., None])
+
+    sub = sub * (1 - alpha) + plate * alpha
+    out[Y0:Y1, X0:X1] = np.clip(sub, 0, 255)
+    return out
+
+
+class Layer:
+    def __init__(self, box):
+        self.x0, self.y0, self.x1, self.y1 = box
+        self.w = int(round((self.x1 - self.x0) * K))
+        self.h = int(round((self.y1 - self.y0) * K))
+        self.img = Image.new('RGBA', (self.w, self.h), (0, 0, 0, 0))
+        self.draw = ImageDraw.Draw(self.img)
+
+    def px(self, xd, yd):
+        return (xd - self.x0) * K, (yd - self.y0) * K
+
+    def text(self, cx_d, cy_d, s, font_path, size_d, color, spacing_d=0.0, align='center', alpha=255.0):
+        m = text_mask(s, font_path, size_d, spacing_d)
+        h, w = m.shape
+        if align == 'center':
+            X = (cx_d - self.x0) * K - w / 2.0
+        elif align == 'right':
+            X = (cx_d - self.x0) * K - w
+        else:
+            X = (cx_d - self.x0) * K
+        Y = (cy_d - self.y0) * K - h / 2.0
+        rgba = np.dstack([np.full_like(m, color[0]), np.full_like(m, color[1]), np.full_like(m, color[2]),
+                          np.clip(m * alpha, 0, 255)]).astype(np.uint8)
+        patch = Image.fromarray(rgba, 'RGBA')
+        self.img.alpha_composite(patch, (int(round(X)), int(round(Y))))
+        return w / K
+
+    def composite_patch(self, rgba_arr, cx_d, cy_d):
+        """rgba_arr: uint8 (h,w,4) patch at K px/design, centred on (cx_d, cy_d)."""
+        h, w = rgba_arr.shape[:2]
+        X = int(round((cx_d - self.x0) * K - w / 2.0))
+        Y = int(round((cy_d - self.y0) * K - h / 2.0))
+        # clip to layer
+        sx0, sy0 = max(0, -X), max(0, -Y)
+        sx1, sy1 = w - max(0, X + w - self.w), h - max(0, Y + h - self.h)
+        if sx1 <= sx0 or sy1 <= sy0:
+            return
+        patch = Image.fromarray(rgba_arr[sy0:sy1, sx0:sx1], 'RGBA')
+        self.img.alpha_composite(patch, (X + sx0, Y + sy0))
+
+    def line(self, p0, p1, width_d, color, caps=True):
+        a = self.px(*p0)
+        b = self.px(*p1)
+        wpx = max(1, int(round(width_d * K)))
+        self.draw.line([a, b], fill=color, width=wpx)
+        if caps:
+            r = wpx / 2.0
+            for (px, py) in (a, b):
+                self.draw.ellipse([px - r, py - r, px + r, py + r], fill=color)
+
+    def rounded_rule(self, x0, x1, y, thick_d, color):
+        px0, py = self.px(x0, y)
+        px1, _ = self.px(x1, y)
+        t = thick_d * K
+        self.draw.rounded_rectangle([px0, py - t / 2.0, px1, py + t / 2.0], radius=t / 2.0, fill=color)
+
+    def down(self):
+        return self.img.resize((self.w // 2, self.h // 2), Image.LANCZOS)
+
+
+def arc_xy(cx, cy, r, deg):
+    a = math.radians(deg)
+    return cx + r * math.sin(a), cy - r * math.cos(a)
+
+
+def draw_ticks(layer, cx, cy, disc):
+    col = COL_TICK + (245,)
+    if disc:
+        for i in range(5):
+            ang = -135.0 + 67.5 * i
+            layer.line(arc_xy(cx, cy, TICK_IN, ang), arc_xy(cx, cy, TICK_OUT + 1.0, ang), 4.0, col)
+    else:
+        for i in range(21):
+            ang = -135.0 + 13.5 * i
+            maj = (i % 5 == 0)
+            r_out = TICK_OUT_MAJ if maj else TICK_OUT
+            layer.line(arc_xy(cx, cy, TICK_IN, ang), arc_xy(cx, cy, r_out, ang),
+                       4.2 if maj else 3.5, col)
+
+
+def knob_patch(R, ang_deg, seed=0, with_pointer=True):
+    """v2: CNC-machined satin-titanium knob (brighter than v1's dark plastic).
+      - top face: lathe-turned satin metal — concentric micro-grooves + fine radial grain
+        + anisotropic conic sheen, key light from the UPPER-LEFT (LIT = -45 deg)
+      - crisp bright chamfer rim (CNC bevel) around the face, lit on the key side
+      - dimensional knurled skirt (72 teeth, per-tooth light/shade, machined bead + crease)
+      - small turned centre hub, dark outer outline + lit outer bevel
+      - deeper drop shadow + contact AO
+      - pointer: engraved silver line = dark keyline + soft shadow + bright inlaid core
+    Returns RGBA uint8 patch at K px/design, centred on the knob axis. Extent = R + 10 design px."""
+    E = R + 10.0
+    n = int(round(2 * E * K))
+    xs = (np.arange(n) + 0.5) / K - E
+    ys = (np.arange(n) + 0.5) / K - E
+    X, Y = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
+    r = np.hypot(X, Y)
+    th = np.arctan2(X, -Y)
+
+    rng = np.random.default_rng(seed)
+    # fine radial brush grain (anisotropic satin streaks, low amplitude)
+    s = np.zeros_like(th)
+    for kk in range(1, 48):
+        s += rng.normal(0, 1.0 / (kk ** 0.75)) * np.cos(kk * th + rng.uniform(0, 2 * np.pi))
+    s = s / (s.std() + 1e-6)
+
+    LIT = math.radians(-45.0)                       # key light: upper-left
+    lit = np.maximum(0.0, np.cos(th - LIT))         # 1 on lit side, 0 behind
+    lit_p = np.maximum(0.0, np.cos(th - LIT - math.pi))
+
+    face_r = 0.775 * R        # top face edge
+    cham_r = 0.815 * R        # chamfer outer edge (= knurl top inner edge)
+    hub_r = 0.185 * R
+
+    # ---------------- top face: satin titanium, lathe-turned
+    rn = r / face_r
+    dirn = (-X - Y) / (2.0 * R)                     # +0.7 upper-left .. -0.7 lower-right
+    face_v = 0.84 + 0.30 * dirn - 0.07 * rn ** 2
+    sheen = 0.38 * lit ** 3.0 + 0.20 * np.exp(-((th - LIT) / 0.26) ** 2) + 0.07 * lit_p ** 2.0
+    sheen *= (0.55 + 0.45 * np.clip(rn * 1.25, 0, 1))
+    fade_c = np.clip((r - 2.0) / 6.0, 0, 1)
+    grooves = (0.62 * np.sin(r * (2 * math.pi / 1.35) + 0.6)
+               + 0.26 * np.sin(r * (2 * math.pi / 0.72) + 2.1)
+               + 0.12 * np.sin(r * (2 * math.pi / 2.6) + 1.3)) * fade_c
+    face_v = face_v + sheen + 0.036 * grooves + 0.032 * s
+    face_col = np.array([138.0, 142.0, 153.0], np.float32)
+    face = face_v[..., None] * face_col
+
+    # dish lip: soft crease just inside the face edge + lit catch
+    lip_d = np.exp(-((r - (face_r - 1.6)) / 0.75) ** 2)
+    face = face * (1.0 - 0.22 * lip_d[..., None])
+    lip_h = np.exp(-((r - (face_r - 0.75)) / 0.5) ** 2) * (0.25 + 0.75 * lit ** 1.5)
+    face = face + lip_h[..., None] * np.array([110, 116, 130], np.float32)
+
+    # ---------------- chamfer ring: CNC bright bevel
+    tc = np.clip((r - face_r) / (cham_r - face_r), 0.0, 1.0)
+    prof = np.clip(np.sin(np.pi * tc), 0, 1) ** 0.75
+    c_v = 0.30 + prof * (0.28 + 1.05 * lit ** 1.25 + 0.20 * lit_p ** 2.0)
+    chamfer = c_v[..., None] * np.array([160.0, 164.0, 176.0], np.float32)
+    c_spec = np.exp(-((th - LIT) / 0.34) ** 2) * prof
+    chamfer = chamfer + c_spec[..., None] * np.array([95, 98, 110], np.float32)
+
+    # ---------------- knurled skirt
+    N = 72
+    teeth = (0.5 + 0.5 * np.cos(N * th)) ** 1.6
+    sk_w = np.clip((r - cham_r) / (R - cham_r), 0.0, 1.0)
+    sk_light = 0.52 + 0.62 * lit ** 1.15 + 0.06 * lit_p ** 2
+    sk_v = (0.40 + 0.66 * teeth) * sk_light * (0.88 + 0.20 * sk_w)
+    sk_v = sk_v + 0.04 * np.sin(r * (2 * math.pi / 0.8))
+    skirt = sk_v[..., None] * np.array([120.0, 124.0, 136.0], np.float32)
+
+    crease_sk = np.exp(-((r - cham_r) / 0.55) ** 2)
+    skirt = skirt * (1.0 - 0.45 * crease_sk[..., None])
+    bead = np.exp(-((r - (cham_r + 1.0)) / 0.5) ** 2) * (0.20 + 0.80 * lit ** 1.4)
+    skirt = skirt + bead[..., None] * np.array([90, 95, 109], np.float32)
+
+    rim_dark = np.exp(-((r - (R - 0.55)) / 0.55) ** 2)
+    rim_hi = np.exp(-((r - (R - 1.7)) / 0.55) ** 2) * (0.15 + 0.85 * lit ** 2.2)
+    skirt = skirt * (1.0 - 0.62 * rim_dark[..., None])
+    skirt = skirt + rim_hi[..., None] * np.array([115, 120, 135], np.float32)
+
+    # ---------------- centre hub (small turned cap)
+    hub_t = np.clip(r / hub_r, 0, 1)
+    hub_v = (0.90 + 0.26 * dirn - 0.10 * hub_t ** 2 + 0.22 * lit ** 2.5 + 0.04 * s
+             + 0.03 * np.sin(r * (2 * math.pi / 0.9)))
+    hub = hub_v[..., None] * np.array([146.0, 150.0, 161.0], np.float32)
+    hub_ring = np.exp(-((r - (hub_r - 0.5)) / 0.55) ** 2)
+    hub = hub * (1.0 - 0.40 * hub_ring[..., None])
+    hub_hi = np.exp(-((r - (hub_r - 1.3)) / 0.55) ** 2) * (0.25 + 0.75 * lit ** 1.2)
+    hub = hub + hub_hi[..., None] * np.array([90, 95, 107], np.float32)
+    hub_ao = np.exp(-((r - (hub_r + 0.4)) / 0.65) ** 2)
+    face = face * (1.0 - 0.30 * hub_ao[..., None])
+
+    # ---------------- assemble zones
+    rgb = face
+    rgb = np.where((r >= face_r)[..., None], chamfer, rgb)
+    rgb = np.where((r >= cham_r)[..., None], skirt, rgb)
+    rgb = np.where((r < hub_r)[..., None], hub, rgb)
+
+    a_body = np.clip((R - r) * K + 0.5, 0, 1)
+
+    # deeper cast shadow (soft, shifted down) + contact AO
+    sh = np.clip(((R + 3.4) - np.hypot(X, Y - 3.4)) * K, 0, 1).astype(np.float32)
+    sh = cv2.GaussianBlur(sh, (0, 0), sigmaX=4.2 * K, sigmaY=4.2 * K) * 0.66
+    sh2 = np.clip((R + 1.3 - np.hypot(X, Y - 1.2)) * K, 0, 1).astype(np.float32)
+    sh2 = cv2.GaussianBlur(sh2, (0, 0), sigmaX=1.3 * K, sigmaY=1.3 * K) * 0.52
+    a_sh = np.clip(sh + sh2, 0, 0.9)
+
+    out_a = a_body + a_sh * (1 - a_body)
+    out_rgb = np.where(a_body[..., None] > 0.01,
+                       rgb * a_body[..., None] + np.array([4, 4, 9], np.float32) * (1 - a_body[..., None]),
+                       np.array([4, 4, 9], np.float32))
+
+    patch = np.dstack([np.clip(out_rgb, 0, 255), np.clip(out_a * 255.0, 0, 255)]).astype(np.uint8)
+    img = Image.fromarray(patch, 'RGBA')
+    if not with_pointer:
+        return np.asarray(img)
+
+    # ---------------- engraved pointer: shadow + dark keyline + inlaid bright silver core
+    a = math.radians(ang_deg)
+    dx, dy = math.sin(a), -math.cos(a)
+    r0, r1 = 3.6, 0.875 * R
+    c = E * K
+    pw = 4.2 * K
+
+    def P(rr, ox=0.0, oy=0.0):
+        return (c + dx * rr * K + ox * K, c + dy * rr * K + oy * K)
+
+    def draw_line(layer, width, fill, ox=0.0, oy=0.0):
+        d = ImageDraw.Draw(layer)
+        d.line([P(r0, ox, oy), P(r1, ox, oy)], fill=fill, width=int(round(width)))
+        for rr in (r0, r1):
+            px_, py_ = P(rr, ox, oy)
+            d.ellipse([px_ - width / 2, py_ - width / 2, px_ + width / 2, py_ + width / 2], fill=fill)
+
+    sh_img = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+    draw_line(sh_img, pw + 0.6 * K, (5, 6, 11, 150), 1.2, 1.6)
+    sh_img = sh_img.filter(ImageFilter.GaussianBlur(0.35 * K))
+    img = Image.alpha_composite(img, sh_img)
+
+    key = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+    draw_line(key, pw + 1.9 * K, (22, 24, 32, 215))
+    img = Image.alpha_composite(img, key)
+
+    pl = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+    draw_line(pl, pw, (232, 235, 243, 255))
+    draw_line(pl, pw * 0.52, (255, 255, 255, 240), -0.35, -0.5)
+    img = Image.alpha_composite(img, pl)
+
+    boss = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(boss)
+    rb = 3.0 * K
+    bd.ellipse([c - rb, c - rb, c + rb, c + rb], fill=(250, 250, 252, 255))
+    bd.ellipse([c - rb * 0.45, c - rb * 0.45, c + rb * 0.45, c + rb * 0.45], fill=(188, 192, 204, 255))
+    img = Image.alpha_composite(img, boss)
+    return np.asarray(img)
+
+
+def slot_patch(hw, hh):
+    """Toggle slot recess (stadium): dark vertical gradient, inner top shadow, bottom rim highlight."""
+    m = 6.0
+    ex, ey = hw + m, hh + m
+    n_w, n_h = int(round(2 * ex * K)), int(round(2 * ey * K))
+    xs = (np.arange(n_w) + 0.5) / K - ex
+    ys = (np.arange(n_h) + 0.5) / K - ey
+    X, Y = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
+    dist = sdf_rrect(X, Y, -hw, -hh, hw, hh, hh)
+    a = np.clip(0.5 - dist * K, 0, 1)
+
+    t = np.clip((Y + hh) / (2 * hh), 0, 1)
+    c0 = np.array([8, 8, 13], np.float32)
+    c1 = np.array([25, 25, 33], np.float32)
+    c2 = np.array([44, 44, 56], np.float32)
+    low = c0[None, None, :] * (1 - t[..., None] / 0.55) + c1[None, None, :] * (t[..., None] / 0.55)
+    high = c1[None, None, :] * (1 - (t[..., None] - 0.55) / 0.45) + c2[None, None, :] * ((t[..., None] - 0.55) / 0.45)
+    col = np.where((t < 0.55)[..., None], low, high)
+
+    # inner top shadow, bottom rim highlight, outer top bevel
+    top_sh = np.exp(-((Y + hh - 1.8) / 1.5) ** 2)
+    col = col * (1 - 0.55 * top_sh[..., None])
+    fade_x = np.clip((X + hw - 2.0) / 12.0, 0, 1) * np.clip((hw - 2.0 - X) / 6.0, 0, 1)
+    rim = np.exp(-((Y - (hh - 1.6)) / 0.8) ** 2) * fade_x
+    col = col * (1 - 0.85 * rim[..., None]) + np.array([204, 207, 222], np.float32) * (0.85 * rim[..., None])
+    bevel = np.exp(-((dist + 0.5) / 0.5) ** 2) * np.clip(-Y / hh, 0, 1) * 0.35
+    col = col * (1 - bevel[..., None]) + np.array([120, 122, 138], np.float32) * bevel[..., None]
+
+    # cast shadow under the slot
+    sh_m = np.clip(0.5 - sdf_rrect(X, Y - 2.0, -hw + 1.5, -hh, hw - 1.5, hh, hh) * K, 0, 1).astype(np.float32)
+    sh_m = cv2.GaussianBlur(sh_m, (0, 0), sigmaX=1.6 * K, sigmaY=1.6 * K) * 0.62
+
+    a_tot = a + sh_m * (1 - a)
+    rgb = np.where(a[..., None] > 0.01, col * a[..., None] + np.array([2, 2, 8], np.float32) * (1 - a[..., None]),
+                   np.array([2, 2, 8], np.float32))
+    return np.dstack([np.clip(rgb, 0, 255), np.clip(a_tot * 255, 0, 255)]).astype(np.uint8)
+
+
+def ball_patch(r):
+    rr = int(r * K) + 3
+    yy, xx = np.mgrid[0:2 * rr, 0:2 * rr].astype(np.float32)
+    dxn = (xx - rr) / rr
+    dyn = (yy - rr) / rr
+    dist = np.sqrt(dxn * dxn + dyn * dyn)
+    hl = np.exp(-(((dxn + 0.32) ** 2 + (dyn + 0.36) ** 2) / 0.16))
+    shade = 0.30 + 0.80 * hl - 0.30 * np.clip(dist, 0, 1) ** 1.3
+    bal = np.clip(1.0 - (dist - 0.94) * 14.0, 0, 1)
+    patch = np.zeros((2 * rr, 2 * rr, 4), np.float32)
+    patch[..., 0] = np.clip(215 * shade, 0, 255)
+    patch[..., 1] = np.clip(218 * shade, 0, 255)
+    patch[..., 2] = np.clip(232 * shade, 0, 255)
+    patch[..., 3] = bal * 255
+    return patch.astype(np.uint8), rr
+
+
+def screw_patch(r):
+    """Small dark countersunk panel screw (bezel + brushed silver head + slot)."""
+    n = int(round(2 * (r + 2.0) * K))
+    c = n / 2.0
+    xs = (np.arange(n) + 0.5) / K - (r + 2.0)
+    ys = (np.arange(n) + 0.5) / K - (r + 2.0)
+    X, Y = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
+    rho = np.hypot(X, Y)
+    th = np.arctan2(X, -Y)
+    a = np.clip((r - rho) * K + 0.5, 0, 1)
+    # bezel ring (r*0.66 .. r): dark metal with top-left lit
+    lit = 0.5 + 0.5 * np.cos(th - math.radians(315.0))
+    bez = (0.30 + 0.42 * lit)[..., None] * np.array([120, 122, 132], np.float32)
+    # silver head (rho < 0.66 r): radial gradient bright at top-left
+    hr = rho / (0.66 * r)
+    hlit = np.exp(-(((X + 0.28 * r) ** 2 + (Y + 0.28 * r) ** 2) / (0.42 * r) ** 2))
+    head_v = 0.42 + 0.75 * hlit - 0.22 * hr ** 2
+    head = np.clip(head_v, 0, 1.2)[..., None] * np.array([196, 198, 208], np.float32)
+    rgb = np.where((rho <= 0.66 * r)[..., None], head, bez)
+    # slot line
+    ang = math.radians(-24.0)
+    dx, dy = math.sin(ang), -math.cos(ang)
+    dline = np.abs(-(X * dy) + (Y * dx))
+    along = np.abs(X * dx + Y * dy)
+    slot = np.clip(1.6 - dline / 0.72, 0, 1) * (along < 0.62 * r)
+    rgb = rgb * (1 - 0.85 * slot[..., None]) + np.array([16, 17, 21], np.float32) * (0.85 * slot[..., None])
+    slot_hi = np.clip(1.6 - np.abs(-(X * dy) + (Y * dx) + 0.75) / 0.5, 0, 1) * (along < 0.6 * r)
+    rgb = rgb * (1 - 0.35 * slot_hi[..., None]) + np.array([150, 152, 162], np.float32) * (0.35 * slot_hi[..., None])
+    # rim outline
+    edge = np.exp(-((rho - (r - 0.6)) / 0.55) ** 2)
+    rgb = rgb * (1 - 0.7 * edge[..., None]) + np.array([10, 10, 14], np.float32) * (0.7 * edge[..., None])
+    return np.dstack([np.clip(rgb, 0, 255), a * 255]).astype(np.uint8)
+
+
+def build_plate_layer(with_values=True, with_pointers=True, with_balls=True):
+    """Plate art at 4x.  Static faceplate: with_values=False, with_pointers=False,
+    with_balls=False (the editor draws read-outs, pointers, balls and LEDs live)."""
+    layer = Layer(LAYER_BOX)
+
+    # --- separator rule above the toggle row
+    layer.rounded_rule(372.0, 1036.0, RULE_Y, 1.7, (150, 152, 168, 150))
+
+    # --- knobs: ticks + texts + knob body
+    for i, (kid, col, row, kind, tval, val) in enumerate(KNOBS):
+        cx = COLS[col]
+        cy = ROW1_CY if row == 1 else ROW2_CY
+        disc = (kind == 'disc')
+        draw_ticks(layer, cx, cy, disc)
+        # row titles / subs
+        layer.text(cx, TITLE_Y[row], ROW_TITLES[row][col], F_SANSB, F_TITLE, COL_TITLE, TRACK_TITLE)
+        sub = ROW_SUBS[row][col]
+        if sub:
+            layer.text(cx, SUB_Y[row], sub, F_SANSB, F_SUB, COL_SUB)
+        # step labels around recovery knobs
+        if disc:
+            for lab, ang in RECOVERY_LABELS:
+                lx, ly = arc_xy(cx, cy, STEP_LABEL_R, ang)
+                layer.text(lx, ly, lab, F_SANSB, F_STEP, COL_STEP)
+        # value readout (live in the plugin)
+        if with_values:
+            layer.text(cx, VALUE_Y[row], val, F_SANSB, F_VALUE, COL_VALUE)
+        # knob body
+        if disc:
+            ang = -135.0 + 67.5 * int(tval)
+        else:
+            ang = -135.0 + 270.0 * tval
+        layer.composite_patch(knob_patch(KNOB_R, ang, seed=100 + i, with_pointer=with_pointers), cx, cy)
+
+    # --- toggles
+    for i, (tid, title, l_lab, r_lab, on, argb) in enumerate(TOGGLES):
+        tx = TOG_COLS[i]
+        layer.text(tx, TOG_TITLE_Y, title, F_SANSB, F_TOG_TITLE, COL_TOG_TITLE, 0.15)
+        layer.text(tx - (TOG_HALF_W + 9.0), TOG_SLOT_Y, l_lab, F_SANSB, F_TOG_LBL, COL_TOG_LBL, 0.2, align='right')
+        layer.text(tx + (TOG_HALF_W + 9.0), TOG_SLOT_Y, r_lab, F_SANSB, F_TOG_LBL, COL_TOG_LBL, 0.2, align='left')
+        layer.composite_patch(slot_patch(TOG_HALF_W, TOG_HALF_H), tx, TOG_SLOT_Y)
+        # chrome ball (with its own soft shadow) - live in the plugin
+        if not with_balls:
+            continue
+        bx = tx + (TOG_BALL_DX if on else -TOG_BALL_DX)
+        by = TOG_SLOT_Y - 0.8
+        # shadow
+        sn = int(round(2 * (TOG_BALL_R + 4.0) * K))
+        sxs = (np.arange(sn) + 0.5) / K - (TOG_BALL_R + 4.0)
+        sX, sY = np.meshgrid(sxs.astype(np.float32), sxs.astype(np.float32))
+        sh = np.clip((TOG_BALL_R - np.hypot(sX - 0.7, sY - 1.3)) * K, 0, 1).astype(np.float32)
+        sh = cv2.GaussianBlur(sh, (0, 0), sigmaX=1.2 * K, sigmaY=1.2 * K) * 0.72
+        sh_patch = np.dstack([np.full_like(sh, 2), np.full_like(sh, 2), np.full_like(sh, 8),
+                              np.clip(sh * 255 * (sh > 0.004), 0, 255)]).astype(np.uint8)
+        layer.composite_patch(sh_patch, bx, by)
+        bp_, rr = ball_patch(TOG_BALL_R)
+        # composite centred ball patch (ball_patch centred on its own centre)
+        X = int(round((bx - layer.x0) * K - rr))
+        Y = int(round((by - layer.y0) * K - rr))
+        layer.img.alpha_composite(Image.fromarray(bp_, 'RGBA'), (X, Y))
+
+    # --- plate corner screws
+    sp = screw_patch(SCREW_R)
+    for (sx, sy) in SCREWS:
+        layer.composite_patch(sp, sx, sy)
+
+    return layer
+
+
+def build_meter_image():
+    """Full-size (2x) meters from the source photo: rebuilt ivory glass + new dial + needle + gloss."""
+    arr = load_canvas()
+    for name, m, seed in (('L', METER_L, 11), ('R', METER_R, 17)):
+        arr = rebuild_glass_face(arr, m, seed)
+    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
+    for name, m, seed in (('L', METER_L, 11), ('R', METER_R, 17)):
+        img = draw_meter_dial(img, m, seed)
+
+    return img
+
+
+def draw_needles(img, grs):
+    S4 = S * 2
     shl2 = Image.new('RGBA', img.size, (0, 0, 0, 0))
     sd = ImageDraw.Draw(shl2)
     lay4 = Image.new('RGBA', (img.size[0] * 2, img.size[1] * 2), (0, 0, 0, 0))
     d4 = ImageDraw.Draw(lay4)
     for ch, m in enumerate((METER_L, METER_R)):
-        gr = max(0.0, min(DIAL_MAX_DB, state['needles'][ch]))
+        gr = max(0.0, min(DIAL_MAX_DB, grs[ch]))
         ang = dial_angle(gr)
         a = math.radians(ang)
         dx, dy = math.sin(a), -math.cos(a)
@@ -921,17 +1213,12 @@ def render_preview(base_rgba, state):
         P1 = (px_ - nx * w0, py_ - ny * w0)
         P2 = (px_ + dx * L - nx * w1, py_ + dy * L - ny * w1)
         P3 = (px_ + dx * L + nx * w1, py_ + dy * L + ny * w1)
-
-        # soft drop shadow (below / right offset, blurred)
         sd.polygon([((x + 1.9) * S, (y + 1.45) * S) for x, y in (P0, P1, P2, P3)], fill=(26, 18, 9, 125))
-
-        # tapered needle body + faint centre sheen (4x layer)
         d4.polygon([(x * S4, y * S4) for x, y in (P0, P1, P2, P3)], fill=(24, 17, 11, 255))
         bx_, by_ = px_ + dx * 5.0, py_ + dy * 5.0
         tx_, ty_ = px_ + dx * (L - 7.0), py_ + dy * (L - 7.0)
         d4.line([bx_ * S4, by_ * S4, tx_ * S4, ty_ * S4], fill=(84, 64, 40, 85), width=int(round(0.5 * S4)))
 
-        # glossy pivot cap (domed metal cap at the needle foot)
         def E(rx, ry_, fill, dx_=0.0, dy_=0.0):
             d4.ellipse([(px_ + dx_ - rx) * S4, (py_ + dy_ - ry_) * S4,
                         (px_ + dx_ + rx) * S4, (py_ + dy_ + ry_) * S4], fill=fill)
@@ -939,156 +1226,245 @@ def render_preview(base_rgba, state):
         E(3.0, 3.0, (86, 64, 38, 255), dx_=-0.4, dy_=-0.7)
         E(1.5, 1.4, (158, 126, 82, 200), dx_=-0.7, dy_=-1.1)
         E(0.6, 0.6, (240, 218, 174, 215), dx_=-0.7, dy_=-1.2)
-
     shl2 = shl2.filter(ImageFilter.GaussianBlur(1.15 * S))
     img = Image.alpha_composite(img, shl2)
-    img = Image.alpha_composite(img, lay4.resize(img.size, Image.LANCZOS))
+    return Image.alpha_composite(img, lay4.resize(img.size, Image.LANCZOS))
 
-    # ---- glass cover: subtle diagonal speculars + bottom reflection lines (over needle)
-    img = draw_glass_gloss(img)
 
-    # ---- knob pointers
-    lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(lay)
-    for (kid, col, row, cx, cy, disc) in KNOBS:
-        t = state['knobs'][kid]
-        if disc:
-            i = int(round(t * 4))
-            ang = -135 + 270 * i / 4.0
-        else:
-            ang = -135 + 270 * t
-        p0 = arc_pt(cx, cy, KNOB_PTR_R0, ang)
-        p1 = arc_pt(cx, cy, KNOB_PTR_R1, ang)
-        d.line([(p0[0] + 1.2) * S, (p0[1] + 1.4) * S, (p1[0] + 1.2) * S, (p1[1] + 1.4) * S],
-               fill=(4, 4, 10, 170), width=int(round(KNOB_PTR_W * 1.1 * S)))
-        d.line([p0[0] * S, p0[1] * S, p1[0] * S, p1[1] * S], fill=(246, 243, 232, 255),
-               width=int(round(KNOB_PTR_W * S)))
-        d.ellipse([(cx - 2.4) * S, (cy - 2.4) * S, (cx + 2.4) * S, (cy + 2.4) * S], fill=(240, 236, 226, 255))
-    img = Image.alpha_composite(img, lay)
+def meter_tile(meter_img, crop_design):
+    """Crop the meter housing, apply a rounded-rect alpha mask, scale to 70 %."""
+    x0, y0, x1, y1 = crop_design
+    X0, Y0, X1, Y1 = [int(round(v * S)) for v in (x0, y0, x1, y1)]
+    sub = meter_img.crop((X0, Y0, X1, Y1))
+    w, h = sub.size
+    xs = (np.arange(w) + 0.5) / S + x0
+    ys = (np.arange(h) + 0.5) / S + y0
+    XX, YY = np.meshgrid(xs.astype(np.float32), ys.astype(np.float32))
+    dist = sdf_rrect(XX, YY, x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3, 5.5)
+    a = np.clip(0.5 - dist * S, 0, 1)
+    rgba = np.asarray(sub).astype(np.float32)
+    rgba[..., 3] = a * 255.0
+    sub = Image.fromarray(rgba.astype(np.uint8), 'RGBA')
+    nw, nh = int(round(w * METER_SCALE)), int(round(h * METER_SCALE))
+    return sub.resize((nw, nh), Image.LANCZOS), nw / S, nh / S
 
-    # ---- value read-outs
-    lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(lay)
-    f_val = font(F_SANSB, VALUE_FONT_H)
-    for (kid, col, row, cx, cy, disc) in KNOBS:
-        s = state['text'].get(kid, '')
-        draw_text(d, cx, VALUE_Y[row], s, f_val, (238, 236, 230), 'mm', spacing=0.25)
-    img = Image.alpha_composite(img, lay)
 
-    # ---- toggles: chrome ball + LED
-    LED = {t[0]: t[4] for t in TOGGLES}
-    for (tid, tx, sy, ly, argb) in TOGGLES:
-        on = bool(state['toggles'].get(tid, False))
-        col = ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255)
-        bx = tx + (TOG_BALL_DX if on else -TOG_BALL_DX)
-        by = sy - 0.6
-        # ball shadow
-        sh = Image.new('RGBA', img.size, (0, 0, 0, 0))
+def composite_meters(base_img, meter_img):
+    """Shadow + 70 % meter tiles at their new positions. Returns (img, geometry dict)."""
+    geo = {}
+    for idx, (crop, cx, tag) in enumerate(((METER_L_CROP, METER_CX[0], 'L'), (METER_R_CROP, METER_CX[1], 'R'))):
+        tile, tw, th = meter_tile(meter_img, crop)
+        x0 = cx - tw / 2.0
+        y0 = METER_TOP
+        # soft shadow on the chassis
+        sh = Image.new('RGBA', base_img.size, (0, 0, 0, 0))
         sd = ImageDraw.Draw(sh)
-        r = TOG_BALL_R
-        sd.ellipse([(bx - r + 0.8) * S, (by - r + 1.4) * S, (bx + r + 0.8) * S, (by + r + 1.4) * S],
-                   fill=(2, 2, 8, 190))
-        sh = sh.filter(ImageFilter.GaussianBlur(1.2 * S * 0.5))
-        img = Image.alpha_composite(img, sh)
+        sd.rounded_rectangle([(x0 + 1.5) * S, (y0 + 5.0) * S, (x0 + tw - 1.5) * S, (y0 + th + 4.0) * S],
+                             radius=5 * S, fill=(3, 3, 9, 170))
+        sh = sh.filter(ImageFilter.GaussianBlur(5.0 * S))
+        base_img = Image.alpha_composite(base_img, sh)
+        base_img.alpha_composite(tile, (int(round(x0 * S)), int(round(y0 * S))))
+        geo[tag] = dict(x0=x0, y0=y0, w=tw, h=th)
+        print(f'meter {tag}: x {x0:.1f}..{x0 + tw:.1f}, y {y0:.1f}..{y0 + th:.1f}  ({tw:.1f} x {th:.1f} design px)')
+    return base_img, geo
 
-        # chrome ball (radial gradient baked in a small RGBA patch)
-        rr = int(r * S) + 2
-        yy, xx = np.mgrid[0:2 * rr, 0:2 * rr].astype(np.float32)
-        dxn = (xx - rr) / rr
-        dyn = (yy - rr) / rr
-        dist = np.sqrt(dxn * dxn + dyn * dyn)
-        hl = np.exp(-(((dxn + 0.32) ** 2 + (dyn + 0.36) ** 2) / 0.16))
-        shade = 0.30 + 0.80 * hl - 0.30 * np.clip(dist, 0, 1) ** 1.3
-        bal = np.clip(1.0 - (dist - 0.94) * 14.0, 0, 1)
-        patch = np.zeros((2 * rr, 2 * rr, 4), np.float32)
-        patch[..., 0] = np.clip(215 * shade, 0, 255)
-        patch[..., 1] = np.clip(218 * shade, 0, 255)
-        patch[..., 2] = np.clip(232 * shade, 0, 255)
-        patch[..., 3] = bal * 255
-        pimg = Image.fromarray(patch.astype(np.uint8), 'RGBA')
-        lay2 = Image.new('RGBA', img.size, (0, 0, 0, 0))
-        lay2.paste(pimg, (int(bx * S) - rr, int(by * S) - rr), pimg)
-        img = Image.alpha_composite(img, lay2)
 
-        # LED
-        ledlay = Image.new('RGBA', img.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(ledlay)
+def silver_lobster_patch(text, size_d, stretch_x=1.0):
+    """Silver-embossed Lobster wordmark patch (RGBA, S px/design) with dark engraved keyline +
+    soft drop shadow, matching the top 'Jasonpark' logo finish.
+    stretch_x widens the glyphs horizontally (mock italic-axis stretch for the master emblem).
+    Returns (PIL RGBA patch, ox, oy, ink_w, ink_h): ox/oy = ink centre inside the patch in S px,
+    ink_w / ink_h = ink size in S px."""
+    k = K
+    fnt = ImageFont.truetype(F_LOBSTER, int(round(size_d * k)))
+    tw, th = int(700 * k * max(1.0, stretch_x)), int(240 * k)
+    mask = Image.new('L', (tw, th), 0)
+    md = ImageDraw.Draw(mask)
+    asc, desc = fnt.getmetrics()
+    wlen = fnt.getlength(text)
+    md.text((tw / 2 - wlen / 2, th / 2 - (asc + desc) / 2), text, font=fnt, fill=255)
+    m = np.asarray(mask).astype(np.float32) / 255.0
+    if abs(stretch_x - 1.0) > 1e-3:
+        nw = int(round(tw * stretch_x))
+        m = cv2.resize(m, (nw, th), interpolation=cv2.INTER_CUBIC)
+    ys, xs = np.where(m > 0.02)
+    ink_t, ink_b = ys.min(), ys.max()
+    x0i, x1i = xs.min(), xs.max()
+    # crop with padding
+    px0, px1 = max(0, x0i - 8 * k), min(m.shape[1], x1i + 8 * k)
+    py0, py1 = max(0, ink_t - 8 * k), min(th, ink_b + 8 * k)
+    mc = m[py0:py1, px0:px1]
+    hh, ww = mc.shape
+
+    # dark keyline (ring around glyphs)
+    ed = cv2.GaussianBlur(mc, (0, 0), 0.7 * k)
+    d1 = cv2.dilate((ed > 0.35).astype(np.float32), np.ones((3, 3), np.uint8))
+    ring = np.clip(d1 - (mc > 0.3), 0, 1)
+    ring = cv2.GaussianBlur(ring, (0, 0), 0.45 * k)
+
+    # silver fill gradient (top bright -> bottom cool grey) + highlight band
+    yy = np.arange(hh, dtype=np.float32)[:, None]
+    tt = np.clip((yy - (ink_t - py0)) / max(1.0, (ink_b - ink_t)), 0, 1)
+    top_c = np.array([252, 253, 255], np.float32)
+    bot_c = np.array([174, 182, 206], np.float32)
+    col = top_c[None, None, :] * (1 - tt[..., None]) + bot_c[None, None, :] * tt[..., None]
+    col = np.repeat(col, ww, axis=1)
+    col += (np.exp(-((tt - 0.30) / 0.11) ** 2) * 14.0)[..., None]
+
+    out = Image.new('RGBA', (ww, hh), (0, 0, 0, 0))
+    # drop shadow
+    sh = np.zeros((hh, ww, 4), np.float32)
+    sh[..., 0:3] = 5
+    sh[..., 3] = np.clip(mc * 255.0, 0, 255)
+    sh_img = Image.fromarray(sh.astype(np.uint8), 'RGBA').filter(ImageFilter.GaussianBlur(1.5 * k * 0.5))
+    out.alpha_composite(sh_img, (int(1.4 * k), int(2.2 * k)))
+    # keyline
+    kd = np.dstack([np.full_like(ring, 6), np.full_like(ring, 8), np.full_like(ring, 18), np.clip(ring * 150.0, 0, 255)]).astype(np.uint8)
+    out.alpha_composite(Image.fromarray(kd, 'RGBA'))
+    # silver fill
+    fill = np.dstack([np.clip(col, 0, 255), np.clip(mc * 255.0, 0, 255)]).astype(np.uint8)
+    out.alpha_composite(Image.fromarray(fill, 'RGBA'))
+
+    # ink centre in this cropped patch
+    cy_ink = (ink_t + ink_b) / 2.0 - py0
+    cx_ink = (x0i + x1i) / 2.0 - px0
+    # downsample patch k -> S
+    dw, dh = int(round(ww * S / k)), int(round(hh * S / k))
+    out2 = out.resize((dw, dh), Image.LANCZOS)
+    ox = cx_ink * S / k
+    oy = cy_ink * S / k
+    w_in = (x1i - x0i + 1) * S / k
+    h_in = (ink_b - ink_t + 1) * S / k
+    return out2, ox, oy, w_in, h_in
+
+
+def silver_lobster(base_img, cx_d, cy_d, text, size_d, stretch_x=1.0):
+    """Composite the silver Lobster wordmark so its ink centre lands on (cx_d, cy_d)."""
+    patch, ox, oy, w_in, h_in = silver_lobster_patch(text, size_d, stretch_x)
+    X = int(round(cx_d * S - ox))
+    Y = int(round(cy_d * S - oy))
+    base_img.alpha_composite(patch, (X, Y))
+    return w_in / S, h_in / S
+
+
+def draw_leds(img, states):
+    for tx, (on, argb) in zip(TOG_COLS, states):
+        col = ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255)
+        ly = TOG_LED_Y
         if on:
-            ld.ellipse([(tx - 13) * S, (ly - 13) * S, (tx + 13) * S, (ly + 13) * S], fill=col + (150,))
-            ledlay = ledlay.filter(ImageFilter.GaussianBlur(3.0 * S))
-            img = Image.alpha_composite(img, ledlay)
-            ledlay = Image.new('RGBA', img.size, (0, 0, 0, 0))
-            ld = ImageDraw.Draw(ledlay)
-            ld.ellipse([(tx - 5.6) * S, (ly - 5.6) * S, (tx + 5.6) * S, (ly + 5.6) * S],
+            glow = Image.new('RGBA', img.size, (0, 0, 0, 0))
+            gd = ImageDraw.Draw(glow)
+            gd.ellipse([(tx - 17) * S, (ly - 17) * S, (tx + 17) * S, (ly + 17) * S], fill=col + (165,))
+            glow = glow.filter(ImageFilter.GaussianBlur(4.0 * S))
+            img = Image.alpha_composite(img, glow)
+            lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lay)
+            ld.ellipse([(tx - 8.2) * S, (ly - 8.2) * S, (tx + 8.2) * S, (ly + 8.2) * S],
                        fill=tuple(int(c * 0.9 + 25) for c in col) + (235,))
-            ld.ellipse([(tx - 3.0) * S, (ly - 3.6) * S, (tx + 0.4) * S, (ly - 0.4) * S], fill=(255, 255, 255, 215))
+            ld.ellipse([(tx - 4.4) * S, (ly - 5.2) * S, (tx + 0.6) * S, (ly - 0.6) * S], fill=(255, 255, 255, 215))
+            img = Image.alpha_composite(img, lay)
         else:
-            ld.ellipse([(tx - 5.6) * S, (ly - 5.6) * S, (tx + 5.6) * S, (ly + 5.6) * S],
-                       fill=tuple(int(c * 0.22 + 20) for c in col) + (120,))
-            ld.ellipse([(tx - 3.0) * S, (ly - 3.6) * S, (tx + 0.4) * S, (ly - 0.4) * S], fill=(255, 255, 255, 130))
-        img = Image.alpha_composite(img, ledlay)
-
+            lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lay)
+            ld.ellipse([(tx - 8.2) * S, (ly - 8.2) * S, (tx + 8.2) * S, (ly + 8.2) * S],
+                       fill=tuple(int(c * 0.22 + 20) for c in col) + (130,))
+            ld.ellipse([(tx - 4.4) * S, (ly - 5.2) * S, (tx + 0.6) * S, (ly - 0.6) * S], fill=(255, 255, 255, 130))
+            img = Image.alpha_composite(img, lay)
     return img
 
 
 # ================================================================== main
-def build_bg():
-    os.makedirs(WORK, exist_ok=True)
+def build_base(with_live=False):
+    """Render the 2x canvas.  with_live=False -> static faceplate (no needles, no
+    gloss, no pointers / values / balls / LEDs); with_live=True -> full preview."""
     os.makedirs(QA, exist_ok=True)
-    arr = load_canvas()
-    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(f'{WORK}/00_source_2x.png')
+    os.makedirs(WORK, exist_ok=True)
 
-    arr = step_top_logo(arr)
-    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(f'{WORK}/01_top_logo.png')
+    # 1) source -> logo + caption
+    arr = load_canvas()
+    arr = step_logo_and_caption(arr)
+    if not with_live:
+        Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(f'{WORK}/01_logo_caption.png')
+
+    # 2) clear the old meters + old plate area on the chassis
+    arr = chassis_fill(arr, 22.6, 82.0, 452.0, 508.0, feathers=(0.8, 8.0, 4.0, 9.0), seed=3)
+    arr = chassis_fill(arr, 952.0, 82.0, 1386.0, 508.0, feathers=(4.0, 8.0, 2.0, 9.0), seed=4)
+    tmp = step_watermark(Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA'))
+    arr = np.asarray(tmp.convert('RGB')).astype(np.float32)
+    if not with_live:
+        Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(f'{WORK}/02_chassis_clean.png')
+
+    # 3) expanded centre plate surface
+    arr = build_plate(arr)
+    if not with_live:
+        Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(f'{WORK}/03_plate.png')
 
     base = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
-    base = step_meters(base)
-    base.save(f'{WORK}/02_meters.png')
 
-    base = step_plate(base)
-    base.save(f'{WORK}/03_plate.png')
+    # 4) plate vector layer at 4x -> downsample to 2x -> composite
+    layer = build_plate_layer(with_values=with_live, with_pointers=with_live, with_balls=with_live)
+    lay2 = layer.down()
+    base.alpha_composite(lay2, (int(round(layer.x0 * S)), int(round(layer.y0 * S))))
+    if with_live:
+        base.save(f'{WORK}/04_plate_art.png')
 
-    base = step_watermark(base)
-    base = step_face_sign(base)
-    base.save(f'{WORK}/04_final_2x.png')
-    return base
+    # 5) LEDs (preview only - live in the plugin)
+    if with_live:
+        base = draw_leds(base, [(t[4], t[5]) for t in TOGGLES])
+
+    # 6) VU meters (70 %), needles + gloss (preview only), shadow, placed left/right
+    meter_img = build_meter_image()
+    if with_live:
+        meter_img = draw_needles(meter_img, PREVIEW_NEEDLES)
+        meter_img = draw_glass_gloss(meter_img)
+    base, geo = composite_meters(base, meter_img)
+    if not with_live:
+        Image.fromarray(np.asarray(base.convert('RGB'))).save(f'{WORK}/05_meters.png')
+
+    # 7) Mid / Side silver Lobster labels below the meters
+    wl, hl = silver_lobster(base, METER_CX[0], LABEL_CY, 'Mid', F_LOGO)
+    wr, hr = silver_lobster(base, METER_CX[1], LABEL_CY, 'Side', F_LOGO)
+    print(f'Mid label ink {wl:.1f} x {hl:.1f} | Side label ink {wr:.1f} x {hr:.1f} (design px)')
+
+    return base, geo
 
 
 def save_panel(base_rgba):
-    out = base_rgba.convert('RGB').resize((W, H), Image.LANCZOS)
-    out.save(OUT_BG, optimize=True)
-    base_rgba.convert('RGB').save(OUT_2X)
-    print('saved', OUT_BG)
+    out = base_rgba.convert('RGB')
+    out.save(OUT_2X)
+    out.resize((W, H), Image.LANCZOS).save(OUT_BG, optimize=True)
+    print('saved', OUT_BG, f'({W} x {H})')
 
 
-def default_state():
-    return {
-        'needles': [3.2, 2.4],
-        'knobs': {
-            'recoveryL': 2 / 4.0, 'outputL': (0.0 + 12.0) / 36.0, 'dualInput': 3.0 / 12.0,
-            'outputR': (0.0 + 12.0) / 36.0, 'recoveryR': 3 / 4.0,
-            'thresholdL': (-10.0 + 40.0) / 46.0, 'attackL': (30.0 - 25.0) / 45.0,
-            'mix': 1.0, 'attackR': (50.0 - 25.0) / 45.0, 'thresholdR': (-16.0 + 40.0) / 46.0,
-        },
-        'toggles': {'limit': False, 'midSide': False, 'link': True, 'hpSc': False,
-                    'tbar': False, 'autoGain': False, 'bypass': False},
-        'text': {
-            'recoveryL': '0.6 s', 'outputL': '0.0 dB', 'dualInput': '+3.0 dB', 'outputR': '0.0 dB',
-            'recoveryR': '4 s', 'thresholdL': '-10.0 dB', 'attackL': '30 ms', 'mix': '100 %',
-            'attackR': '50 ms', 'thresholdR': '-16.0 dB',
-        },
-    }
+def save_preview(base_rgba):
+    out = base_rgba.convert('RGB')
+    out.save(OUT_PREVIEW, optimize=True)
+    print('saved', OUT_PREVIEW, out.size)
 
-
-def save_preview(base_rgba, state=None):
-    state = state or default_state()
-    prev = render_preview(base_rgba, state)
-    prev.convert('RGB').save(OUT_PREVIEW, optimize=True)
-    print('saved', OUT_PREVIEW)
-    return prev
+    qa = [
+        ('qa_header', (330, 0, 1080, 92)),
+        ('qa_header_full', (0, 0, 1408, 100)),
+        ('qa_mid_label', (24, 425, 330, 600)),
+        ('qa_side_label', (1080, 425, 1384, 600)),
+        ('qa_top_center', (330, 78, 1080, 350)),
+        ('qa_row1', (330, 86, 1080, 340)),
+        ('qa_row2', (330, 340, 1080, 600)),
+        ('qa_toggles', (330, 570, 1080, 680)),
+        ('qa_meter_left', (0, 190, 350, 560)),
+        ('qa_meter_right', (1060, 190, 1408, 560)),
+        ('qa_knob_mid_recovery', (340, 90, 520, 340)),
+        ('qa_knob_drywet', (620, 340, 790, 600)),
+        ('qa_knob_zoom', (658, 426, 750, 518)),
+        ('qa_knob_row1_zoom', (520, 182, 612, 274)),
+        ('qa_plate_corner', (330, 80, 480, 190)),
+    ]
+    for name, (x0, y0, x1, y1) in qa:
+        out.crop((x0 * S, y0 * S, x1 * S, y1 * S)).save(f'{QA}/{name}.png')
+    out.resize((W, H), Image.LANCZOS).save(f'{QA}/preview_1x.png')
 
 
 if __name__ == '__main__':
-    base = build_bg()
-    save_panel(base)
-    prev = save_preview(base)
+    static_base, geo = build_base(with_live=False)
+    save_panel(static_base)
+    preview_base, _ = build_base(with_live=True)
+    save_preview(preview_base)

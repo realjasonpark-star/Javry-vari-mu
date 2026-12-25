@@ -1,12 +1,12 @@
 //==============================================================================
-//  Javry Vari-Mu - numeric DSP verification (pure C++, no JUCE)
+//  Javry Vari-Mu v1.1.0 - numeric DSP verification (pure C++, no JUCE)
 //
 //    Build (Zig Clang / any C++20 compiler):
 //      zig c++ -std=c++20 -O2 -Wall -Wextra -I Source tests/dsp_test.cpp -o JavryVariMuDspTest
 //    Run:
 //      ./JavryVariMuDspTest
 //
-//  Checks
+//  Checks (v1.1.0: dedicated M-S mastering, COMPRESS only, no AUTO GAIN)
 //    1. Half-band FIR design (257 taps, Kaiser beta 10.5): symmetry, DC gain,
 //       passband ripple <= 0.01 dB to 0.227 cyc, stopband <= -100 dB from
 //       0.273 cyc, -6.02 dB at 0.25 cyc.
@@ -14,24 +14,26 @@
 //       ~352.8-384 kHz, reported latency == impulse peak position (224/192/128/0).
 //    3. Hard-wire BYPASS: bit-exact delayed dry, zero analog tolerance,
 //       NaN/Inf input never leaks through.
-//    4. Static gain-reduction curves: COMPRESS (~1.5:1 soft knee, variable
-//       ratio rising with level) vs LIMIT (4:1 -> ~9:1 STD / 20:1 T-BAR,
-//       sharp knee); LIMIT clearly stronger than COMPRESS.
-//    5. STD (5670) vs T-BAR (6BA6x4): identical while GR <= 6 dB; clearly
-//       different above 6 dB GR (GR curve, differential ratio, harmonics).
+//    4/5. COMPRESS gain-reduction curve (soft knee ~1.5:1, variable ratio rising
+//       with level); STD (5670) vs T-BAR (6BA6x4): identical while GR <= 6 dB,
+//       deeper above, more odd bite (H3, H3/H2) at the same drive. LIMIT removed.
 //    6. ATTACK 25 / 40 / 70 ms (closed-loop time constant) and RECOVERY
 //       0.2 / 0.4 / 0.6 / 4 / 8 s (GR decay time).
 //    7. HP SC 100 Hz (-3 dB) side-chain filter: bass GR reduction, no change at 1 kHz.
-//    8. LINK stereo (shared GR) vs L-R independent (unlinked).
-//    9. M-S encode/decode completeness; M-S Mid/Side routing.
+//    8/9. Dedicated M-S matrix: encode -> decode bit-exact DRY round trip;
+//       LINK on (shared GR, Mid == Side meters) vs LINK off (Mid / Side
+//       independent compression; pure Mid uses the Mid path, pure Side the Side
+//       path; GR meter separation).
 //   10. DRY/WET 0 % / 50 % / 100 %.
-//   11. Harmonic structure: H2 > H3 > H4 > H5 > H6 taper, 7th+ suppressed,
-//       2nd/3rd dominant, THD rises with gain reduction.
+//   11. Harmonic structure (COMPRESS STD / T-BAR): H2 > H3 > H4 > H5 > H6 taper,
+//       7th+ suppressed, 2nd/3rd dominant, THD rises with gain reduction.
 //   12. 8x linear-phase oversampling aliasing suppression (<= -100 dBc).
-//   13. ISO 226 equal-loudness weighting filter accuracy + AUTO GAIN servo.
-//   14. DC blocker (2.5 Hz) and DC offset of the asymmetric harmonics.
-//   15. Stereo analog tolerance (+-0.03 dB), NaN/Inf/denormal safety, hot input,
-//       extreme settings (GR capped at 40 dB).
+//   13. Pure GR VU meters (left = Mid GR, right = Side GR): exact 0.000 dB on
+//       silence / below threshold / BYPASS / after release; COMPRESS only and
+//       no AUTO GAIN (output drops by the gain reduction).
+//   14/15. DC blocker (2.5 Hz) and DC offset of the asymmetric harmonics;
+//       M/S analog tolerance (Mid +0.03 dB, Side -0.03 dB), NaN/Inf/denormal
+//       safety, hot input, extreme settings (GR capped at 40 dB), 1x mode, mono.
 //   16. GR = 0 always-on analog texture: nickel-core HF loss (-0.50 .. -0.90 dB
 //       @ 20 kHz, 44.1 / 48 / 96 kHz consistent), low-level even-order tube
 //       warmth (H2 1.6-2.0x at -24 .. -6 dBFS, 0 dBFS THD <= 4.5 %), 30 Hz
@@ -219,8 +221,8 @@ namespace
         p.recoveryL = p.recoveryR = 2;      // 0.6 s
         p.outputL = p.outputR = 0.0;
         p.mix = 1.0;
-        p.limit = false; p.midSide = false; p.hpSidechain = false; p.link = true;
-        p.bypass = false; p.tbar = false; p.autoGain = false;
+        p.hpSidechain = false; p.link = true;
+        p.bypass = false; p.tbar = false;
         return p;
     }
 
@@ -266,13 +268,13 @@ namespace
     //  Closed-loop attack time constant: small +1.5 dB step from a compressed
     //  steady state (x_over = 10 dB), log-linear fit of the remaining GR.
     //--------------------------------------------------------------------------
-    double measureAttackTauMs (double fs, double attackMs, bool limit, bool tbar)
+    double measureAttackTauMs (double fs, double attackMs, bool tbar)
     {
         JavryVariMuDsp dsp;
         dsp.prepare (fs);
         Parameters p = baseParams();
         p.attackL = p.attackR = attackMs;
-        p.limit = limit; p.tbar = tbar;
+        p.tbar = tbar;
         dsp.setParameters (p);
 
         const double thr = -20.0;
@@ -390,13 +392,13 @@ namespace
     //  Aliasing: 15 kHz tone, folded 3rd harmonic (with / without 8x OS)
     //--------------------------------------------------------------------------
     std::pair<double, double> measureAlias (double fs, double f0, double aliasFreq, double thrDb,
-                                            bool limit, bool tbar, bool os, double secs = 1.6)
+                                            bool tbar, bool os, double secs = 1.6)
     {
         JavryVariMuDsp dsp;
         dsp.prepare (fs, os);
         Parameters p = baseParams();
         p.thresholdL = p.thresholdR = thrDb;
-        p.limit = limit; p.tbar = tbar;
+        p.tbar = tbar;
         dsp.setParameters (p);
 
         StereoSignal s = makeTone (fs, f0, 0.5, secs);
@@ -538,7 +540,7 @@ namespace
         JavryVariMuDsp dsp; dsp.prepare (fs);
         Parameters p = baseParams();
         p.bypass = true;
-        p.dualInputDb = 12.0; p.outputL = p.outputR = 9.0; p.limit = true; p.tbar = true;
+        p.dualInputDb = 12.0; p.outputL = p.outputR = 9.0; p.tbar = true;
         dsp.setParameters (p);
 
         const int n = 8192;
@@ -603,13 +605,13 @@ namespace
     };
     const double kXOver[8] = { 3.0, 6.0, 10.0, 14.0, 18.0, 24.0, 30.0, 40.0 };
 
-    Curve measureCurve (double fs, bool limit, bool tbar)
+    Curve measureCurve (double fs, bool tbar)
     {
         Curve c;
         for (int i = 0; i < 8; ++i)
         {
             Parameters p = baseParams();
-            p.limit = limit; p.tbar = tbar; p.link = true;
+            p.tbar = tbar; p.link = true;
             const SteadyResult r = measureSteady (fs, -20.0 + kXOver[i], p, 1.6);
             c.gr[i] = r.grSmoothed;      // dB (from the GR state)
             c.outDb[i] = r.outRmsDb;
@@ -620,13 +622,11 @@ namespace
 
     void testStaticCurves()
     {
-        std::printf ("\n=== 4. Static gain-reduction curves (threshold -20 dBFS, 1 kHz) ===\n");
+        std::printf ("\n=== 4/5. COMPRESS gain-reduction curves + STD vs T-BAR (threshold -20 dBFS, 1 kHz) ===\n");
         const double fs = 48000.0;
 
-        const Curve cs = measureCurve (fs, false, false);
-        const Curve ct = measureCurve (fs, false, true);
-        const Curve ls = measureCurve (fs, true,  false);
-        const Curve lt = measureCurve (fs, true,  true);
+        const Curve cs = measureCurve (fs, false);
+        const Curve ct = measureCurve (fs, true);
 
         auto printCurve = [&] (const char* name, const Curve& c)
         {
@@ -637,10 +637,8 @@ namespace
         };
         printCurve ("COMPRESS STD", cs);
         printCurve ("COMPRESS T-BAR", ct);
-        printCurve ("LIMIT STD", ls);
-        printCurve ("LIMIT T-BAR", lt);
 
-        // ---- COMPRESS: soft knee, ~1.5:1, variable ratio rising with level ---------
+        // ---- COMPRESS only (v1.1): soft knee, ~1.5:1, variable ratio rising with level ----
         const double compRatioKnee = 4.0 / ((10.0 - cs.gr[2]) - (6.0 - cs.gr[1]));        // 6 -> 10 dB over
         const double compRatioDeep = 16.0 / ((40.0 - cs.gr[7]) - (24.0 - cs.gr[5]));      // 24 -> 40 dB over
         std::printf ("     COMPRESS STD secant ratio: knee(6-10 dB) %.2f:1, deep(24-40 dB) %.2f:1\n",
@@ -656,74 +654,34 @@ namespace
         check (cs.gr[4] >= 5.0 && cs.gr[4] <= 5.8,
                "COMPRESS: GR ~5.4 dB at +18 dB over threshold", fmt ("%.2f dB", cs.gr[4]));
 
-        // ---- LIMIT: sharp knee, 4:1..~9:1 (STD) / 4:1..20:1 (T-BAR) ---------------
-        const double limKneeRatioS = 4.0 / ((10.0 - ls.gr[2]) - (6.0 - ls.gr[1]));       // 6 -> 10 dB over
-        const double limDeepRatioS = 16.0 / ((40.0 - ls.gr[7]) - (24.0 - ls.gr[5]));     // 24 -> 40 dB over
-        const double limKneeRatioT = 4.0 / ((10.0 - lt.gr[2]) - (6.0 - lt.gr[1]));
-        const double limDeepRatioT = 16.0 / ((40.0 - lt.gr[7]) - (24.0 - lt.gr[5]));
-        const double limMidRatioT  = 12.0 / ((30.0 - lt.gr[6]) - (18.0 - lt.gr[4]));   // 18 -> 30 dB over
-        std::printf ("     LIMIT STD  secant ratio: knee %.2f:1, deep %.2f:1\n", limKneeRatioS, limDeepRatioS);
-        std::printf ("     LIMIT T-BAR secant ratio: knee %.2f:1, 18-30 dB over %.2f:1, deep(24-40) %.2f:1\n",
-                     limKneeRatioT, limMidRatioT, limDeepRatioT);
-
-        check (ls.gr[1] > 3.5 && ls.gr[1] < 5.0,
-               "LIMIT: sharp knee (GR ~4.2 dB at +6 dB over threshold, vs 0.8 dB COMPRESS)",
-               fmt ("GR(6)=%.2f dB", ls.gr[1]));
-        check (limKneeRatioS >= 6.0 && limKneeRatioS <= 12.0,
-               "LIMIT STD: steep ratio at the knee (4:1 .. 20:1 family)", fmt ("%.2f:1", limKneeRatioS));
-        check (limMidRatioT >= 15.0 && limMidRatioT <= 22.0 && limDeepRatioT >= 18.0 && limDeepRatioT <= 30.0,
-               "LIMIT T-BAR: ratio climbs to ~19:1 (18-30 dB over) and beyond (27:1 at 24-40 dB over)",
-               fmt ("18-30 dB: %.2f:1, 24-40 dB: %.2f:1", limMidRatioT, limDeepRatioT));
-        check (limDeepRatioS >= 6.5 && limDeepRatioS <= 12.0,
-               "LIMIT STD: deep ratio ~8-10:1 (standard 5670 pair)", fmt ("%.2f:1", limDeepRatioS));
-        check (ls.gr[4] >= 13.0 && ls.gr[4] <= 17.0 && ls.gr[7] >= 30.0 && ls.gr[7] <= 37.0,
-               "LIMIT STD: GR 14.9 dB @ +18 dB, 34.1 dB @ +40 dB over threshold",
-               fmt ("GR(18)=%.2f, GR(40)=%.2f dB", ls.gr[4], ls.gr[7]));
-
-        // ---- LIMIT vs COMPRESS ------------------------------------------------------
-        bool limitStronger = true;
-        for (int i = 2; i < 8; ++i)
-            if (ls.gr[i] < 1.8 * cs.gr[i]) limitStronger = false;
-        check (limitStronger, "LIMIT GR >= 1.8x COMPRESS GR at every level above +10 dB over threshold",
-               fmt ("e.g. +18 dB: %.2f vs %.2f dB", ls.gr[4], cs.gr[4]));
-        check (ls.outDb[7] < -10.0 && cs.outDb[7] > 2.0,
-               "LIMIT holds the output near threshold (+40 dB in -> -14.1 dBFS out) while COMPRESS rides up",
-               fmt ("LIMIT out %.2f dBFS, COMPRESS out %.2f dBFS", ls.outDb[7], cs.outDb[7]));
-
         // ---- STD vs T-BAR: identical while GR <= 6 dB, diverging above ---------------
         double maxDiffLow = 0.0;
         for (int i = 0; i < 8; ++i)
-        {
-            if (cs.gr[i] <= 6.0) maxDiffLow = std::max (maxDiffLow, std::abs (ct.gr[i] - cs.gr[i]));
-            if (ls.gr[i] <= 6.0) maxDiffLow = std::max (maxDiffLow, std::abs (lt.gr[i] - ls.gr[i]));
-        }
+            if (cs.gr[i] <= 6.0)
+                maxDiffLow = std::max (maxDiffLow, std::abs (ct.gr[i] - cs.gr[i]));
         check (maxDiffLow <= 0.15, "STD vs T-BAR: near-identical while GR <= 6 dB (|diff| <= 0.15 dB)",
                fmt ("max |diff| = %.3f dB", maxDiffLow));
 
         const double dComp = ct.gr[7] - cs.gr[7];
-        const double dLim  = lt.gr[7] - ls.gr[7];
-        const double dLim30 = lt.gr[6] - ls.gr[6];
         check (dComp >= 1.5, "STD vs T-BAR (COMPRESS, +40 dB over): T-BAR presses clearly deeper",
                fmt ("STD %.2f -> T-BAR %.2f dB (+%.2f dB)", cs.gr[7], ct.gr[7], dComp));
-        check (dLim >= 1.5 && dLim30 >= 0.8, "STD vs T-BAR (LIMIT, deep): T-BAR presses clearly deeper",
-               fmt5 ("+40 dB over: STD %.2f vs T-BAR %.2f (+%.2f dB); +30 dB: +%.2f dB; %.0f", 
-                     ls.gr[7], lt.gr[7], dLim, dLim30, 0.0));
 
-        // ---- harmonic character difference STD vs T-BAR at the same drive -------------
+        // ---- harmonic character difference STD vs T-BAR at the same drive (COMPRESS) --
         {
-            Parameters p = baseParams(); p.limit = true; p.tbar = false;
-            const SteadyResult a = measureSteady (fs, -6.0, p, 2.0, 1000.0, true);
+            Parameters p = baseParams(); p.tbar = false;
+            const SteadyResult a = measureSteady (fs, -2.0, p, 2.0, 1000.0, true);
             p.tbar = true;
-            const SteadyResult b = measureSteady (fs, -6.0, p, 2.0, 1000.0, true);
+            const SteadyResult b = measureSteady (fs, -2.0, p, 2.0, 1000.0, true);
             const double ratioA = a.harm.h[3] / std::max (1.0e-9, a.harm.h[2]);
             const double ratioB = b.harm.h[3] / std::max (1.0e-9, b.harm.h[2]);
-            std::printf ("     LIMIT -6 dBFS: STD THD %.3f %% (H2 %.3f, H3 %.3f, H3/H2 %.3f) | T-BAR THD %.3f %% "
-                         "(H2 %.3f, H3 %.3f, H3/H2 %.3f)\n",
-                         a.harm.thd, a.harm.h[2], a.harm.h[3], ratioA, b.harm.thd, b.harm.h[2], b.harm.h[3], ratioB);
-            check (b.harm.thd >= 1.20 * a.harm.thd && ratioB > ratioA,
-                   "STD vs T-BAR: deeper harmonic character (6BA6 pentode array: more odd bite, higher THD)",
-                   fmt4 ("STD THD %.3f %%, H3/H2 %.3f -> T-BAR THD %.3f %%, H3/H2 %.3f",
-                         a.harm.thd, ratioA, b.harm.thd, ratioB));
+            std::printf ("     COMPRESS -2 dBFS: STD GR %.2f THD %.3f %% (H2 %.3f, H3 %.3f, H3/H2 %.3f) | "
+                         "T-BAR GR %.2f THD %.3f %% (H2 %.3f, H3 %.3f, H3/H2 %.3f)\n",
+                         a.grSmoothed, a.harm.thd, a.harm.h[2], a.harm.h[3], ratioA,
+                         b.grSmoothed, b.harm.thd, b.harm.h[2], b.harm.h[3], ratioB);
+            check (b.harm.h[3] >= 1.05 * a.harm.h[3] && ratioB > ratioA,
+                   "STD vs T-BAR: T-BAR carries more odd bite (H3 and H3/H2 higher at the same drive)",
+                   fmt4 ("STD H3 %.3f %%, H3/H2 %.3f -> T-BAR H3 %.3f %%, H3/H2 %.3f",
+                         a.harm.h[3], ratioA, b.harm.h[3], ratioB));
         }
     }
 
@@ -733,9 +691,9 @@ namespace
         std::printf ("\n=== 6. ATTACK (25 .. 70 ms) and RECOVERY (0.2 / 0.4 / 0.6 / 4 / 8 s) ===\n");
         const double fs = 48000.0;
 
-        const double a25 = measureAttackTauMs (fs, 25.0, false, false);
-        const double a40 = measureAttackTauMs (fs, 40.0, false, false);
-        const double a70 = measureAttackTauMs (fs, 70.0, false, false);
+        const double a25 = measureAttackTauMs (fs, 25.0, false);
+        const double a40 = measureAttackTauMs (fs, 40.0, false);
+        const double a70 = measureAttackTauMs (fs, 70.0, false);
         std::printf ("     COMPRESS attack knobs 25 / 40 / 70 ms -> measured closed-loop tau %.1f / %.1f / %.1f ms\n",
                      a25, a40, a70);
         check (a25 > 19.0 && a25 < 33.0, "ATTACK 25 ms: closed-loop time constant ~25 ms", fmt ("%.1f ms", a25));
@@ -743,14 +701,6 @@ namespace
         check (a70 > 58.0 && a70 < 86.0, "ATTACK 70 ms: closed-loop time constant ~70 ms", fmt ("%.1f ms", a70));
         check (a70 / std::max (1.0, a25) > 2.4 && a70 / std::max (1.0, a25) < 3.3,
                "ATTACK slow/fast range (70 ms / 25 ms) = 2.8x", fmt ("%.2fx", a70 / std::max (1.0, a25)));
-
-        // LIMIT mode keeps the slow tube attack (loop-gain compensated)
-        const double l25 = measureAttackTauMs (fs, 25.0, true, false);
-        const double l70 = measureAttackTauMs (fs, 70.0, true, false);
-        std::printf ("     LIMIT attack knobs 25 / 70 ms -> measured %.1f / %.1f ms\n", l25, l70);
-        check (l25 > 14.0 && l25 < 34.0 && l70 > 44.0 && l70 < 92.0 && l70 / std::max (1.0, l25) > 2.3,
-               "ATTACK stays slow in LIMIT mode too (25 / 70 ms knobs -> ~16 / 60 ms, steep-curve overshoot speeds the tail)",
-               fmt ("%.1f / %.1f ms", l25, l70));
 
         // RECOVERY steps
         for (int r = 0; r < kNumRecoverySteps; ++r)
@@ -832,148 +782,140 @@ namespace
     //==========================================================================
     void testLinkAndMs()
     {
-        std::printf ("\n=== 8/9. LINK stereo vs L-R independent, M-S encode/decode ===\n");
+        std::printf ("\n=== 8/9. Dedicated M-S matrix (fixed), LINK vs Mid/Side independent compression ===\n");
         const double fs = 48000.0;
 
-        // ---- LINK on: loud L only -> both channels receive the same GR ---------------
-        auto runLR = [&] (JavryVariMuDsp& dsp, bool linkOn, double thrL, double thrR, double ampL, double ampR,
-                          StereoSignal& out, double secs, bool midSide = false, double mix = 1.0)
+        // stereo from Mid (M) and Side (S) tones: L = M + S, R = M - S
+        auto runMS = [&] (JavryVariMuDsp& dsp, bool linkOn, double thrMid, double thrSide,
+                          double ampMid, double ampSide, StereoSignal& out, double secs, double mix = 1.0)
         {
             dsp.prepare (fs);
             Parameters p = baseParams();
-            p.link = linkOn; p.thresholdL = thrL; p.thresholdR = thrR;
-            p.midSide = midSide; p.mix = mix;
+            p.link = linkOn; p.thresholdL = thrMid; p.thresholdR = thrSide; p.mix = mix;
             dsp.setParameters (p);
             const int n = (int) (fs * secs);
             out.L.resize ((size_t) n); out.R.resize ((size_t) n);
             for (int i = 0; i < n; ++i)
             {
                 const double t = (double) i / fs;
-                out.L[(size_t) i] = (float) (ampL * std::sin (2.0 * kPi * 1000.0 * t));
-                out.R[(size_t) i] = (float) (ampR * std::sin (2.0 * kPi * 1000.0 * t));
+                const double m = ampMid  * std::sin (2.0 * kPi * 1000.0 * t);
+                const double s = ampSide * std::sin (2.0 * kPi * 1000.0 * t);
+                out.L[(size_t) i] = (float) (m + s);
+                out.R[(size_t) i] = (float) (m - s);
             }
             runDsp (dsp, out);
         };
 
-        const double ampLoud = std::pow (10.0, (-6.0) / 20.0) * std::sqrt (2.0);     // -6 dBFS RMS
-        const double ampQuiet = std::pow (10.0, (-40.0) / 20.0) * std::sqrt (2.0);   // -40 dBFS RMS
-
-        StereoSignal linkOut, dualOut;
+        // RMS (dB) of the decoded Mid (a+b)/2 or Side (a-b)/2 over the last 0.3 s
+        auto rmsMs = [&] (const std::vector<float>& a, const std::vector<float>& b, bool mid) -> double
         {
-            JavryVariMuDsp d1;
-            runLR (d1, true, -20.0, -20.0, ampLoud, ampQuiet, linkOut, 1.6);
-            const int n = (int) linkOut.L.size();
-            const double grL = -6.0 - rmsDb (linkOut.L, n - 14400, n);
-            const double grR = -40.0 - rmsDb (linkOut.R, n - 14400, n);
-            std::printf ("     LINK ON : L GR %.2f dB, R GR %.2f dB (R is -40 dBFS, below threshold)\n", grL, grR);
-            check (grL > 2.5 && grR > 2.5 && std::abs (grL - grR) < 0.15,
-                   "LINK on: both channels receive the identical gain reduction",
-                   fmt ("L %.2f dB, R %.2f dB", grL, grR));
-        }
-        {
-            JavryVariMuDsp d2;
-            runLR (d2, false, -20.0, -20.0, ampLoud, ampQuiet, dualOut, 1.6);
-            const int n = (int) dualOut.L.size();
-            const double grL = -6.0 - rmsDb (dualOut.L, n - 14400, n);
-            const double grR = -40.0 - rmsDb (dualOut.R, n - 14400, n);
-            std::printf ("     LINK OFF: L GR %.2f dB, R GR %.2f dB\n", grL, grR);
-            check (grL > 2.5 && std::abs (grR) < 0.15,
-                   "LINK off (L-R): channels independent - quiet R is not compressed",
-                   fmt ("L %.2f dB, R %.2f dB", grL, grR));
-        }
-
-        // ---- M-S: encode -> process -> decode completeness -----------------------------
-        {
-            StereoSignal ms, lr;
-            JavryVariMuDsp da, db;
-            runLR (da, true, -20.0, -20.0, ampLoud, ampLoud * 0.5, ms, 1.2, true, 0.0);       // mix = DRY
-            runLR (db, true, -20.0, -20.0, ampLoud, ampLoud * 0.5, lr, 1.2, false, 0.0);
-            bool complete = true;
-            for (size_t i = 0; i < ms.L.size(); ++i)
+            const int n = (int) a.size();
+            double sum = 0.0;
+            for (int i = n - 14400; i < n; ++i)
             {
-                if (std::abs (ms.L[i] - lr.L[i]) > 1.0e-7f || std::abs (ms.R[i] - lr.R[i]) > 1.0e-7f)
-                    complete = false;
+                const double v = (mid ? 0.5 * ((double) a[(size_t) i] + (double) b[(size_t) i])
+                                      : 0.5 * ((double) a[(size_t) i] - (double) b[(size_t) i]));
+                sum += v * v;
             }
-            check (complete, "M-S: encode -> decode round trip is exact (DRY pass equals L-R dry pass)");
+            return 10.0 * std::log10 (std::max (1.0e-30, sum / 14400.0));
+        };
 
-            // also compare against the undelayed input (delayed by the latency)
-            bool matchesInput = true;
-            const int lat = 224;
+        const double ampLoud  = std::pow (10.0, (-6.0) / 20.0) * std::sqrt (2.0);     // -6 dBFS RMS
+        const double ampQuiet = std::pow (10.0, (-40.0) / 20.0) * std::sqrt (2.0);    // -40 dBFS RMS
+        const int lat = 224;
+
+        // ---- 1) M-S encode -> process -> decode round trip: DRY path == input delayed ----
+        {
+            StereoSignal ms;
+            JavryVariMuDsp d;
+            runMS (d, true, -20.0, -20.0, ampLoud, ampLoud * 0.5, ms, 1.2, 0.0);       // mix = DRY
+            bool exact = true;
             for (int i = lat + 100; i < 20000; ++i)
             {
                 const double t = (double) (i - lat) / fs;
-                const float wantL = (float) (ampLoud * std::sin (2.0 * kPi * 1000.0 * t));
-                const float wantR = (float) (ampLoud * 0.5 * std::sin (2.0 * kPi * 1000.0 * t));
-                if (std::abs (ms.L[(size_t) i] - wantL) > 1.0e-6f || std::abs (ms.R[(size_t) i] - wantR) > 1.0e-6f)
-                    matchesInput = false;
+                const double m = ampLoud * std::sin (2.0 * kPi * 1000.0 * t);
+                const double sd = ampLoud * 0.5 * std::sin (2.0 * kPi * 1000.0 * t);
+                const float wantL = (float) (m + sd), wantR = (float) (m - sd);
+                if (ms.L[(size_t) i] != wantL || ms.R[(size_t) i] != wantR)
+                    exact = false;
             }
-            check (matchesInput, "M-S: decoded DRY equals the original L / R (L=M+S, R=M-S)");
+            check (exact, "M-S: encode (L/R -> Mid/Side) -> decode (L = M+S, R = M-S) is bit-exact on the DRY path");
         }
 
-        // ---- pure Mid signal (L == R, S = 0): M-S mode == L-R mode ----------------------
+        // ---- 2) LINK ON, pure Mid signal (L == R, Side = 0): shared link moves both meters --
         {
-            StereoSignal ms, lr;
-            JavryVariMuDsp da, db;
-            runLR (da, true, -20.0, -20.0, ampLoud, ampLoud, ms, 1.6, true, 1.0);
-            runLR (db, true, -20.0, -20.0, ampLoud, ampLoud, lr, 1.6, false, 1.0);
-            double pwMs = 0.0, pwLr = 0.0;
-            for (size_t i = 0; i < ms.L.size(); ++i)
-            {
-                pwMs += (double) ms.L[i] * (double) ms.L[i];
-                pwLr += (double) lr.L[i] * (double) lr.L[i];
-            }
-            const double devDb = 10.0 * std::log10 (pwMs / std::max (1.0e-30, pwLr));
-            check (std::abs (devDb) < 0.01,
-                   "M-S with a pure Mid signal (L==R): L equals the L-R processing result (Mid uses the L channel)",
-                   fmt ("%.4f dB", devDb));
+            StereoSignal out;
+            JavryVariMuDsp d;
+            runMS (d, true, -20.0, -20.0, ampLoud, 0.0, out, 1.6);
+            const double midOut = rmsMs (out.L, out.R, true);
+            const double grMid  = -6.0 - midOut + 0.03;          // Mid carries the +0.03 dB tolerance
+            const double sideOut = rmsMs (out.L, out.R, false);
+            const float m0 = d.getMeterGrDb (0), m1 = d.getMeterGrDb (1);
+            std::printf ("     LINK ON, pure Mid (-6 dBFS): Mid GR %.2f dB | meters Mid %.2f / Side %.2f dB | Side out %.1f dBFS\n",
+                         grMid, m0, m1, sideOut);
+            check (grMid > 2.5 && std::abs (grMid - 3.76) < 0.35,
+                   "M-S LINK on: pure Mid (L == R) is compressed by the Mid path (~3.76 dB GR at -6 dBFS)",
+                   fmt ("GR %.2f dB", grMid));
+            check (m0 > 2.5 && std::abs (m0 - m1) < 0.01f,
+                   "LINK on: shared GR -> Mid and Side GR meters show the identical gain reduction",
+                   fmt ("Mid %.2f dB, Side %.2f dB", m0, m1));
         }
 
-        // ---- M-S routing: LINK off, Mid threshold -35 (compress), Side threshold +6 (open) --------
+        // ---- 3) LINK OFF: Mid and Side compress independently; meters show M GR / S GR -------
         {
-            auto runStereo = [&] (bool midSide, double ampL, double ampR, StereoSignal& out, JavryVariMuDsp& dsp)
-            {
-                dsp.prepare (fs);
-                Parameters p = baseParams();
-                p.link = false; p.midSide = midSide;
-                p.thresholdL = -35.0; p.thresholdR = 6.0;
-                dsp.setParameters (p);
-                const int n = (int) (fs * 1.6);
-                out.L.resize ((size_t) n); out.R.resize ((size_t) n);
-                for (int i = 0; i < n; ++i)
-                {
-                    const double v = std::sin (2.0 * kPi * 1000.0 * (double) i / fs);
-                    out.L[(size_t) i] = (float) (ampL * v);
-                    out.R[(size_t) i] = (float) (ampR * v);
-                }
-                runDsp (dsp, out);
-            };
-            const double inDb = -6.0;
-            StereoSignal midMS, sideMS, sideLR;
-            JavryVariMuDsp dMid, dSide, dSideLR;
-            runStereo (true,  ampLoud,  ampLoud, midMS, dMid);     // pure Mid  (L == R)
-            runStereo (true,  ampLoud, -ampLoud, sideMS, dSide);   // pure Side (R == -L)
-            runStereo (false, ampLoud, -ampLoud, sideLR, dSideLR); // L-R mode, same material
+            StereoSignal outM, outS;
+            JavryVariMuDsp dM, dS;
+            runMS (dM, false, -20.0, -20.0, ampLoud, ampQuiet, outM, 1.6);    // loud Mid, quiet Side
+            const double midOutM  = rmsMs (outM.L, outM.R, true);
+            const double sideOutM = rmsMs (outM.L, outM.R, false);
+            const double grMidM   = -6.0 - midOutM + 0.03;
+            const double grSideM  = -40.0 - sideOutM - 0.03;
+            const float mMid = dM.getMeterGrDb (0), mSide = dM.getMeterGrDb (1);
+            std::printf ("     LINK OFF (loud Mid, quiet Side): Mid GR %.2f dB (meter %.2f) | Side GR %.2f dB (meter %.3f)\n",
+                         grMidM, mMid, grSideM, mSide);
+            check (grMidM > 2.5 && grSideM > -0.15 && grSideM < 0.15,
+                   "M-S LINK off: Mid compresses, Side passes untouched (independent Mid / Side compression)",
+                   fmt ("Mid GR %.2f dB, Side GR %.2f dB", grMidM, grSideM));
+            check (mMid > 2.5 && mSide == 0.0f,
+                   "GR meters (LINK off): left = Mid GR (active), right = Side GR = 0.000 dB (below threshold)",
+                   fmt ("Mid %.2f dB, Side %.3f dB", mMid, mSide));
 
-            const int n = (int) midMS.L.size();
-            const double outMidDb = rmsDb (midMS.L, n - 14400, n);
-            const double grMid = inDb - outMidDb + 0.03;            // Mid channel carries the +0.03 dB tolerance
-            const double outSideDb = rmsDb (sideMS.L, n - 14400, n);
-            const double outSideRDb = rmsDb (sideMS.R, n - 14400, n);
-            const double outLRL = rmsDb (sideLR.L, n - 14400, n);
-            const double outLRR = rmsDb (sideLR.R, n - 14400, n);
-            std::printf ("     M-S LINK off (thr L=-35, R=+6): pure Mid -> GR %.2f dB | pure Side -> %.2f dBFS (R %.2f dBFS)\n",
-                         grMid, outSideDb, outSideRDb);
-            std::printf ("     L-R same settings on the Side material: L %.2f dBFS (thr -35), R %.2f dBFS (thr +6)\n",
-                         outLRL, outLRR);
-            check (grMid > 8.0 && std::abs (rmsDb (midMS.L, n - 14400, n) - rmsDb (midMS.R, n - 14400, n)) < 0.05,
-                   "M-S + LINK off: pure Mid is compressed (uses the L controls, threshold -35), L == R",
-                   fmt ("Mid GR %.2f dB", grMid));
-            check (std::abs (outSideDb - inDb) < 0.1 && std::abs (outSideRDb - inDb) < 0.1,
-                   "M-S + LINK off: pure Side passes untouched (uses the R controls, threshold +6)",
-                   fmt ("Side out %.2f dBFS vs in %.2f dBFS", outSideDb, inDb));
-            check (outLRL < inDb - 8.0 && std::abs (outLRR - inDb) < 0.15,
-                   "L-R mode, same material: L channel (thr -35) is compressed instead -> M-S matrix routes L->Mid, R->Side",
-                   fmt ("L out %.2f dBFS, R out %.2f dBFS", outLRL, outLRR));
+            runMS (dS, false, -20.0, -20.0, ampQuiet, ampLoud, outS, 1.6);    // quiet Mid, loud Side
+            const double midOutS  = rmsMs (outS.L, outS.R, true);
+            const double sideOutS = rmsMs (outS.L, outS.R, false);
+            const double grMidS   = -40.0 - midOutS + 0.03;
+            const double grSideS  = -6.0 - sideOutS - 0.03;
+            const float mMid2 = dS.getMeterGrDb (0), mSide2 = dS.getMeterGrDb (1);
+            std::printf ("     LINK OFF (quiet Mid, loud Side): Mid GR %.2f dB (meter %.3f) | Side GR %.2f dB (meter %.2f)\n",
+                         grMidS, mMid2, grSideS, mSide2);
+            check (grSideS > 2.5 && grMidS > -0.15 && grMidS < 0.15,
+                   "M-S LINK off: Side compresses, Mid passes untouched (right controls act on Side)",
+                   fmt ("Mid GR %.2f dB, Side GR %.2f dB", grMidS, grSideS));
+            check (mSide2 > 2.5 && mMid2 == 0.0f,
+                   "GR meters (LINK off): left = Mid GR = 0.000 dB, right = Side GR (active)",
+                   fmt ("Mid %.3f dB, Side %.2f dB", mMid2, mSide2));
+        }
+
+        // ---- 4) M-S matrix routing with split thresholds (LINK off, Mid -35, Side +6) --------
+        {
+            StereoSignal midMS, sideMS;
+            JavryVariMuDsp dMid, dSide;
+            runMS (dMid,  false, -35.0, 6.0, ampLoud, 0.0,     midMS,  1.6);   // pure Mid  (L == R)
+            runMS (dSide, false, -35.0, 6.0, 0.0,     ampLoud, sideMS, 1.6);   // pure Side (R == -L)
+            const double midOutDb  = rmsMs (midMS.L, midMS.R, true);
+            const double midOutRDb = rmsMs (midMS.L, midMS.R, false);
+            const double sideLDb   = rmsMs (sideMS.L, sideMS.R, true);
+            const double sideOutDb = rmsMs (sideMS.L, sideMS.R, false);
+            std::printf ("     split thresholds (Mid -35, Side +6): pure Mid out %.2f dBFS (GR %.2f) | pure Side out %.2f dBFS\n",
+                         midOutDb, -6.0 - midOutDb + 0.03, sideOutDb);
+            check (-6.0 - midOutDb + 0.03 > 8.0 && midOutRDb < -100.0,
+                   "M-S: pure Mid (L == R) is routed to the Mid path (Mid threshold -35 compresses; L == R out, Side = 0)",
+                   fmt ("Mid GR %.2f dB, Side out %.0f dBFS", -6.0 - midOutDb + 0.03, midOutRDb));
+            check (std::abs (sideOutDb - (-6.0)) < 0.15 && sideLDb < -100.0,
+                   "M-S: pure Side (L == -R) is routed to the Side path (Side threshold +6 leaves it untouched; Mid = 0)",
+                   fmt ("Side out %.2f dBFS vs in -6.00 dBFS, Mid out %.0f dBFS", sideOutDb, sideLDb));
+            check (dMid.getMeterGrDb (1) == 0.0f && dSide.getMeterGrDb (0) == 0.0f,
+                   "M-S routing: inactive side of the matrix reads 0.000 dB on its GR meter");
         }
     }
 
@@ -1037,28 +979,23 @@ namespace
     //==========================================================================
     void testHarmonics()
     {
-        std::printf ("\n=== 11. Harmonic structure (2nd/3rd dominant, monotonic taper to 6th) ===\n");
+        std::printf ("\n=== 11. Harmonic structure (COMPRESS: 2nd/3rd dominant, monotonic taper to 6th) ===\n");
         const double fs = 48000.0;
 
-        struct Pt { double lvlDb; bool limit; bool tbar; const char* name; };
+        struct Pt { double lvlDb; bool tbar; const char* name; };
         const Pt pts[] = {
-            {  -2.0, false, false, "COMPRESS STD   -2 dBFS" },
-            {   2.0, false, false, "COMPRESS STD   +2 dBFS" },
-            {  -2.0, false, true,  "COMPRESS T-BAR  -2 dBFS" },
-            {  -6.0, true,  false, "LIMIT STD      -6 dBFS" },
-            {  -2.0, true,  false, "LIMIT STD      -2 dBFS" },
-            {  -6.0, true,  true,  "LIMIT T-BAR    -6 dBFS" },
-            {  -2.0, true,  true,  "LIMIT T-BAR    -2 dBFS" }
+            {  -2.0, false, "COMPRESS STD   -2 dBFS" },
+            {   2.0, false, "COMPRESS STD   +2 dBFS" },
+            {  -2.0, true,  "COMPRESS T-BAR  -2 dBFS" },
+            {   2.0, true,  "COMPRESS T-BAR  +2 dBFS" }
         };
-
 
         for (const auto& pt : pts)
         {
             Parameters p = baseParams();
-            p.limit = pt.limit; p.tbar = pt.tbar;
+            p.tbar = pt.tbar;
             const SteadyResult r = measureSteady (fs, pt.lvlDb, p, 2.2, 1000.0, true);
             const Harmonics& h = r.harm;
-            const auto dbc = [&] (int k) { return 20.0 * std::log10 (std::max (1.0e-12, h.h[k] / 100.0)); };
             std::printf ("     %-26s GR %5.2f dB | THD %6.3f %% | H2 %6.3f H3 %6.3f H4 %6.3f H5 %6.3f H6 %6.3f | H7 %6.3f H8 %6.3f H9 %6.3f\n",
                          pt.name, r.grSmoothed, h.thd, h.h[2], h.h[3], h.h[4], h.h[5], h.h[6], h.h[7], h.h[8], h.h[9]);
 
@@ -1068,21 +1005,18 @@ namespace
             check (taper && dom23 > 0.80 && h6ok,
                    std::string (pt.name) + ": 6-harmonic taper H2>H3>H4>H5>H6, 2nd/3rd dominant, 7th+ suppressed",
                    fmt5 ("H2 %.3f > H3 %.3f > H4 %.3f > H5 %.3f > H6 %.3f (H7 < H6)", h.h[2], h.h[3], h.h[4], h.h[5], h.h[6]));
-            (void) dbc;
-
         }
 
-        // THD grows monotonically with drive for each of the four tube/mode families
-        struct Fam { bool limit; bool tbar; const char* name; };
-        const Fam fams[4] = { { false, false, "COMPRESS STD" }, { false, true, "COMPRESS T-BAR" },
-                              { true, false, "LIMIT STD" }, { true, true, "LIMIT T-BAR" } };
+        // THD grows monotonically with drive for both tube families (COMPRESS only in v1.1)
+        struct Fam { bool tbar; const char* name; };
+        const Fam fams[2] = { { false, "COMPRESS STD" }, { true, "COMPRESS T-BAR" } };
         for (const auto& f : fams)
         {
             double prev = -1.0; bool mono = true; double first = 0.0, last = 0.0;
             for (double lvl : { -14.0, -10.0, -6.0, -2.0, 2.0 })
             {
                 Parameters p = baseParams();
-                p.limit = f.limit; p.tbar = f.tbar;
+                p.tbar = f.tbar;
                 const SteadyResult r = measureSteady (fs, lvl, p, 1.8, 1000.0, true);
                 if (prev < 0.0) first = r.harm.thd;
                 if (prev > 0.0 && r.harm.thd <= prev) mono = false;
@@ -1100,22 +1034,22 @@ namespace
         struct Case { double fs; double aliasFreq; };
         const Case cases[] = { { 44100.0, 900.0 }, { 48000.0, 3000.0 } };
 
-        struct Setting { double thr; bool limit; bool tbar; const char* name; };
+        struct Setting { double thr; bool tbar; const char* name; };
         const Setting settings[] = {
-            { -30.0, true,  true,  "LIMIT  T-BAR deep GR" },
-            { -24.0, true,  false, "LIMIT  STD   mid GR"  },
-            { -30.0, false, false, "COMPRESS STD mid GR"  },
-            { -24.0, false, true,  "COMPRESS T-BAR mid GR" }
+            { -30.0, false, "COMPRESS STD deep GR" },
+            { -24.0, false, "COMPRESS STD mid GR" },
+            { -30.0, true,  "COMPRESS T-BAR deep GR" },
+            { -24.0, true,  "COMPRESS T-BAR mid GR" }
         };
 
         for (const auto& c : cases)
         {
             for (const auto& st : settings)
             {
-                const auto os   = measureAlias (c.fs, 15000.0, c.aliasFreq, st.thr, st.limit, st.tbar, true);
-                const auto noOs = measureAlias (c.fs, 15000.0, c.aliasFreq, st.thr, st.limit, st.tbar, false);
+                const auto os   = measureAlias (c.fs, 15000.0, c.aliasFreq, st.thr, st.tbar, true);
+                const auto noOs = measureAlias (c.fs, 15000.0, c.aliasFreq, st.thr, st.tbar, false);
                 const double supp = noOs.first - os.first;
-                std::printf ("     %.1f kHz %-20s: %6.1f dBc with 8x OS vs %6.1f dBc without -> suppression %5.1f dB\n",
+                std::printf ("     %.1f kHz %-24s: %6.1f dBc with 8x OS vs %6.1f dBc without -> suppression %5.1f dB\n",
                              c.fs / 1000.0, st.name, os.first, noOs.first, supp);
                 check (os.first <= -100.0,
                        fmt ("%.1f kHz ", c.fs / 1000.0) + st.name + ": folded 3rd harmonic <= -100 dBc",
@@ -1128,63 +1062,69 @@ namespace
     }
 
     //==========================================================================
-    void testIsoAndAutoGain()
+    void testMeters()
     {
-        std::printf ("\n=== 13. ISO 226 equal-loudness weighting + AUTO GAIN servo ===\n");
-        const double fTab[] = { 20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500,
-                                630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000 };
-        const double wTab[] = { -44.2, -39.2, -34.4, -29.8, -25.8, -22.1, -18.6, -15.6, -12.8, -10.1, -7.9, -5.9,
-                                -4.1, -2.6, -1.4, -0.5, 0.2, 0.0, -2.3, -3.5, -0.3, 2.4, 3.3, 2.1, -1.2, -6.6, -11.5, -12.4 };
-        const int nTab = (int) (sizeof (fTab) / sizeof (fTab[0]));
-
-        for (double fs : { 44100.0, 48000.0, 96000.0 })
-        {
-            Iso226Weighting w; w.setup (fs);
-            double sumSq = 0.0, maxAbs = 0.0, worstF = 0.0;
-            for (int i = 0; i < nTab; ++i)
-            {
-                const double err = w.magnitudeDb (fTab[i]) - wTab[i];
-                sumSq += err * err;
-                if (std::abs (err) > std::abs (maxAbs)) { maxAbs = err; worstF = fTab[i]; }
-            }
-            const double rms = std::sqrt (sumSq / (double) nTab);
-            check (std::abs (w.magnitudeDb (1000.0)) < 0.005, fmt ("%.0f Hz host: ISO weighting 1 kHz reference = 0.00 dB", fs / 1000.0),
-                   fmt ("%.4f dB", w.magnitudeDb (1000.0)));
-            check (rms <= 0.8 && std::abs (maxAbs) <= 2.2,
-                   fmt ("%.0f Hz host: ISO 226 average curve matched (29 bands, 20 Hz - 10 kHz)", fs / 1000.0),
-                   fmt ("rms %.2f dB, max %.2f dB @ %.0f Hz", rms, maxAbs, worstF));
-        }
-
-        // ---- AUTO GAIN servo: ISO-226 weighted loudness restored -------------------------
+        std::printf ("\n=== 13. Pure GR VU meters (left = Mid, right = Side) / COMPRESS only / no AUTO GAIN ===\n");
         const double fs = 48000.0;
-        for (double freq : { 100.0, 1000.0, 4000.0 })
-        {
-            Parameters p = baseParams();
-            p.autoGain = true;
-            p.thresholdL = p.thresholdR = -20.0;
+        const double ampLoud = std::pow (10.0, (-6.0) / 20.0) * std::sqrt (2.0);
 
+        auto metersZero = [] (JavryVariMuDsp& d) { return d.getMeterGrDb (0) == 0.0f && d.getMeterGrDb (1) == 0.0f; };
+
+        // silence -> exact 0.000 dB on both GR meters
+        {
             JavryVariMuDsp dsp; dsp.prepare (fs);
+            Parameters p = baseParams(); p.thresholdL = p.thresholdR = -40.0;
             dsp.setParameters (p);
-            const double lvlDb = -6.0;
-            const double amp = std::pow (10.0, lvlDb / 20.0) * std::sqrt (2.0);
-            StereoSignal s = makeTone (fs, freq, amp, 9.0);
+            StereoSignal s = makeTone (fs, 1000.0, 0.0, 1.0);
             runDsp (dsp, s);
-            const int n = (int) s.L.size();
-            const double outDb = rmsDb (s.L, n - 48000, n);
-            std::printf ("     AUTO GAIN %5.0f Hz: input %.2f dBFS -> output %.2f dBFS (servo %+.2f dB)\n",
-                         freq, lvlDb, outDb, dsp.getServoGainDb());
-            check (std::abs (outDb - lvlDb) <= 0.5,
-                   fmt ("AUTO GAIN %.0f Hz: ISO-226 weighted loudness restored to the input level (+-0.5 dB)", freq),
-                   fmt ("%+.2f dB", outDb - lvlDb));
+            check (metersZero (dsp), "VU meters: silence -> Mid 0.000 dB / Side 0.000 dB");
         }
 
-        // auto gain off: output is lower by the gain reduction
+        // below threshold -> exact 0.000 dB
+        {
+            JavryVariMuDsp dsp; dsp.prepare (fs);
+            Parameters p = baseParams(); p.thresholdL = p.thresholdR = -20.0;
+            dsp.setParameters (p);
+            StereoSignal s = makeTone (fs, 1000.0, std::pow (10.0, -30.0 / 20.0) * std::sqrt (2.0), 1.2);
+            runDsp (dsp, s);
+            check (metersZero (dsp), "VU meters: below threshold (-30 dBFS input, -20 dBFS threshold) -> 0.000 dB");
+        }
+
+        // BYPASS with loud input -> exact 0.000 dB
+        {
+            JavryVariMuDsp dsp; dsp.prepare (fs);
+            Parameters p = baseParams(); p.bypass = true; p.thresholdL = p.thresholdR = -40.0;
+            dsp.setParameters (p);
+            StereoSignal s = makeTone (fs, 1000.0, ampLoud, 1.2);
+            runDsp (dsp, s);
+            check (metersZero (dsp), "VU meters: BYPASS with a loud input -> Mid 0.000 dB / Side 0.000 dB");
+        }
+
+        // loud signal -> needle shows GR (both channels, LINK on); after release into silence -> exact 0.000 dB
+        {
+            JavryVariMuDsp dsp; dsp.prepare (fs);
+            Parameters p = baseParams(); p.thresholdL = p.thresholdR = -20.0;
+            p.recoveryL = p.recoveryR = 0;                       // 0.2 s release
+            dsp.setParameters (p);
+            StereoSignal s = makeTone (fs, 1000.0, ampLoud, 1.6);
+            runDsp (dsp, s);
+            const float durMid = dsp.getMeterGrDb (0), durSide = dsp.getMeterGrDb (1);
+            check (durMid > 2.5f && durMid < 5.5f && std::abs (durMid - durSide) < 0.01f,
+                   "VU meters: while compressing (-6 dBFS) the needles read gain reduction only (Mid == Side ~3.8 dB with LINK on)",
+                   fmt ("Mid %.3f dB, Side %.3f dB", durMid, durSide));
+            StereoSignal z = makeTone (fs, 1000.0, 0.0, 3.0);
+            runDsp (dsp, z);
+            check (metersZero (dsp), "VU meters: after release into silence the needles snap back to exact 0.000 dB",
+                   fmt ("Mid %.4f dB, Side %.4f dB", dsp.getMeterGrDb (0), dsp.getMeterGrDb (1)));
+        }
+
+        // COMPRESS only + AUTO GAIN removed: classic compressor, output level drops by GR
         {
             Parameters p = baseParams();
-            p.autoGain = false;
             const SteadyResult r = measureSteady (fs, -6.0, p, 1.6);
-            check (std::abs (r.grDb - 3.76) < 0.3, "AUTO GAIN off: classic compressor behaviour (output lower by GR)",
-                   fmt ("GR %.2f dB", r.grDb));
+            check (std::abs (r.grDb - 3.76) < 0.30,
+                   "COMPRESS only / no AUTO GAIN: output is lower by the gain reduction (classic compressor balance, no makeup servo)",
+                   fmt ("GR %.2f dB, out %.2f dBFS", r.grDb, r.outRmsDb));
         }
     }
 
@@ -1219,21 +1159,29 @@ namespace
             check (std::abs (mean) < 1.0e-4, "asymmetric tube harmonics: output DC offset < 1e-4", fmt ("mean %.2e", mean));
         }
 
-        // stereo tolerance +0.03 / -0.03 dB (below threshold -> no GR)
+        // M/S analog tolerance: Mid +0.03 dB, Side -0.03 dB (below threshold -> no GR)
         {
             Parameters p = baseParams();
             p.thresholdL = p.thresholdR = 6.0;      // no compression at -20 dBFS
-            const SteadyResult r = measureSteady (fs, -20.0, p, 2.0);
-            const int n = (int) r.L.size();
-            JavryVariMuDsp dsp; dsp.prepare (fs); dsp.setParameters (p);
-            StereoSignal t = makeTone (fs, 1000.0, std::pow (10.0, -20.0 / 20.0) * std::sqrt (2.0), 2.0);
-            runDsp (dsp, t);
+            const double amp = std::pow (10.0, -20.0 / 20.0) * std::sqrt (2.0);
+            const int n = (int) (fs * 2.0);
             const int len = (int) std::llround (0.5 * fs);
             const int i0 = n - len - (int) (0.05 * fs);
-            const double aL = dftAmplitude (t.L, i0, len, 1000.0, fs);
-            const double aR = dftAmplitude (t.R, i0, len, 1000.0, fs);
-            const double diff = linToDb (aL / std::max (1e-12, aR));
-            check (std::abs (diff - 0.06) <= 0.015, "L/R analog gain tolerance: L - R = +0.06 dB (+0.03 / -0.03)",
+
+            JavryVariMuDsp dMid; dMid.prepare (fs); dMid.setParameters (p);
+            StereoSignal mid = makeTone (fs, 1000.0, amp, 2.0);          // pure Mid (L == R)
+            runDsp (dMid, mid);
+            const double aMid = dftAmplitude (mid.L, i0, len, 1000.0, fs);
+
+            JavryVariMuDsp dSide; dSide.prepare (fs); dSide.setParameters (p);
+            StereoSignal side = makeTone (fs, 1000.0, amp, 2.0);         // pure Side (L = -R)
+            for (int i = 0; i < n; ++i) side.R[(size_t) i] = -side.L[(size_t) i];
+            runDsp (dSide, side);
+            const double aSide = dftAmplitude (side.L, i0, len, 1000.0, fs);
+
+            const double diff = linToDb (aMid / std::max (1.0e-12, aSide));
+            check (std::abs (diff - 0.06) <= 0.015,
+                   "M/S analog gain tolerance: Mid +0.03 dB, Side -0.03 dB (Mid - Side = +0.06 dB)",
                    fmt ("%.4f dB", diff));
         }
 
@@ -1241,7 +1189,7 @@ namespace
         {
             JavryVariMuDsp dsp; dsp.prepare (fs);
             Parameters p = baseParams();
-            p.limit = true; p.tbar = true; p.dualInputDb = 12.0;
+            p.tbar = true; p.dualInputDb = 12.0;
             dsp.setParameters (p);
             StereoSignal t;
             t.L.assign (2048, 0.0f); t.R.assign (2048, 0.0f);
@@ -1263,7 +1211,7 @@ namespace
         {
             JavryVariMuDsp dsp; dsp.prepare (fs);
             Parameters p = baseParams();
-            p.limit = true; p.tbar = true; p.dualInputDb = 12.0;
+            p.tbar = true; p.dualInputDb = 12.0;
             p.thresholdL = p.thresholdR = -40.0; p.recoveryL = p.recoveryR = 3;
             dsp.setParameters (p);
             StereoSignal t = makeTone (fs, 1000.0, 2.5, 2.0);       // +8 dBFS hot float input
@@ -1271,7 +1219,7 @@ namespace
             const double pk = peakAbs (t.L);
             const double gr = dsp.getGainReductionSmoothedDb (0);
             check (allFinite (t.L) && allFinite (t.R) && pk < 10.0,
-                   "+8 dBFS hot input, LIMIT T-BAR, +12 dB drive, no NaN and bounded", fmt ("peak %.3f", pk));
+                   "+8 dBFS hot input, COMPRESS T-BAR, +12 dB drive, no NaN and bounded", fmt ("peak %.3f", pk));
             check (gr <= 40.0 + 1.0e-6, "gain reduction is capped at 40 dB", fmt ("GR %.2f dB", gr));
         }
 
@@ -1441,7 +1389,7 @@ int main()
     testMix();
     testHarmonics();
     testAliasing();
-    testIsoAndAutoGain();
+    testMeters();
     testDcAndSafety();
     testGrZeroTexture();
 
