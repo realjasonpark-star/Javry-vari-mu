@@ -338,126 +338,322 @@ def step_top_logo(arr):
 
 
 # ================================================================== 2. VU meters
+def _paper_grain(h, w, seed, amp=1.3, row_amp=0.5, fiber_amp=0.7):
+    """Vintage ivory paper grain: fine per-pixel noise + faint horizontal fibre streaks."""
+    rng = np.random.default_rng(seed)
+    g = rng.normal(0.0, amp, (h, w, 1)).astype(np.float32)
+    g += rng.normal(0.0, row_amp, (h, 1, 1)).astype(np.float32)
+    fib = rng.normal(0.0, 1.0, (h, w)).astype(np.float32)
+    fib = cv2.GaussianBlur(fib, (0, 0), sigmaX=3.2, sigmaY=0.0)
+    g += (fiber_amp * fib)[..., None]
+    return g
+
+
 def rebuild_glass_face(arr, m, seed=11):
-    """Replace the glass interior with a clean ivory back-lit face (same warm gradient +
-    top glow + inner frame shadow as the photo) so every painted mark of the AI photo
-    (needles, wrong scale, script, hub) disappears and the live dial can be drawn fresh."""
+    """Rebuild the VU meter glass interior from the photo's own lighting so that the old
+    (AI-photo) dial marks disappear while the authentic warm lamp glow, glass bevel and
+    corner vignette stay:
+      1. ink mask of every old printed mark (morphological background + darkness),
+         dilated and feathered -> alpha;
+      2. lighting sheet = coarse-grid median of the clean pixels, bicubic-upsampled
+         (keeps the top-centre amber lamp hot-spot, the darker top corners and the
+         bottom-of-card shading);
+      3. filled areas get lighting sheet + ivory paper grain (matched to the photo);
+      4. extra bezel inner shadow (AO), corner vignette and a soft amber lamp bloom
+         are layered on top for depth."""
     x0, y0, x1, y1 = m['x0'], m['y0'], m['x1'], m['y1']
     ins = 0.4
     X0, Y0 = int(round((x0 + ins) * S)), int(round((y0 + ins) * S))
-    X1, Y1 = int(round((x1 - ins) * S)), int(round((y1 - ins) * S))
+    X1, Y1 = int(round((x1 + ins) * S)), int(round((y1 + ins) * S))
     w, h = X1 - X0, Y1 - Y0
-    yy = ((np.arange(h, dtype=np.float32) + 0.5) / h)[:, None]          # 0 top .. 1 bottom
-    xx = ((np.arange(w, dtype=np.float32) + 0.5) / w)[None, :]          # 0 left .. 1 right
+    reg = arr[Y0:Y1, X0:X1].astype(np.float32).copy()
 
-    top = np.array([247, 221, 170], np.float32)
-    bot = np.array([227, 211, 178], np.float32)
-    col = top[None, None, :] * (1 - yy[..., None]) + bot[None, None, :] * yy[..., None]
-    col = np.repeat(col, w, axis=1)
-    # brighter centre, slightly darker flanks
-    col *= (1.0 - 0.075 * ((xx - 0.5) * 2) ** 2)[..., None]
-    # warm back-light glow at top centre
-    gx = (xx - 0.5) / 0.33
-    gy = (yy - 0.02) / 0.245
-    glow = np.exp(-(gx * gx + gy * gy))
-    col += glow[..., None] * np.array([24, 13, -5], np.float32)
-    # inner shadow hugging the glass frame
-    dx = np.minimum(xx, 1 - xx) * w / S
-    dy = np.minimum(yy, 1 - yy) * h / S
-    dist = np.minimum(dx, dy)
-    shade = 0.76 + 0.24 * np.clip(dist / 9.0, 0, 1) ** 0.6
-    col *= shade[..., None]
-    # photographic grain
-    rng = np.random.default_rng(seed)
-    col += rng.normal(0.0, 1.15, (h, w, 1)).astype(np.float32)
-    col = np.clip(col, 0, 255)
+    # ---- 1. ink mask of the old dial (numbers, ticks, arc, brown zone, script,
+    #         captions, needle, hub) + the bottom card band (rebuilt clean) ----------
+    lum = lum_of(reg)
+    lum8 = np.clip(lum, 0, 255).astype(np.uint8)
+    bg = cv2.morphologyEx(lum8, cv2.MORPH_CLOSE,
+                          cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (45, 45))).astype(np.float32)
+    bg = cv2.GaussianBlur(bg, (0, 0), 4)
+    ink = (lum < bg - 20.0) | (lum < 100.0)
+    ix0, ix1 = int(2.4 * S), w - int(2.4 * S)
+    iy0 = int(2.2 * S)
+    keep_top = int((135.0 - y0) * S)               # above this: pure lamp glow from the photo
+    ink[:max(keep_top, iy0), :] = False
+    ink[:, :ix0] = False
+    ink[:, ix1:] = False
+    by0 = int(round((287.0 - y0) * S))
+    band = np.zeros_like(ink)
+    band[by0:, ix0:ix1] = True                     # old rule line + hub foot -> clean card
+    ink |= band
+    mask = cv2.dilate(ink.astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(6.0 * S) | 1, int(6.0 * S) | 1))) > 0
+    mask[:max(keep_top, iy0), :] = False
 
-    # feather into the photo glass border over 2.5 design px
-    wgt = np.clip(dist / 2.5, 0, 1)[..., None]
-    arr[Y0:Y1, X0:X1] = arr[Y0:Y1, X0:X1] * (1 - wgt) + col * wgt
+    # ---- 2. lighting sheet: coarse grid median of the clean (non-ink) pixels --------
+    GW, GH = 40, 25
+    light = np.zeros((GH, GW, 3), np.float32)
+    have = np.zeros((GH, GW), bool)
+    for gy in range(GH):
+        ya, yb = int(gy * h / GH), int((gy + 1) * h / GH)
+        for gx in range(GW):
+            xa, xb = int(gx * w / GW), int((gx + 1) * w / GW)
+            cell = reg[ya:yb, xa:xb]
+            cm = ~mask[ya:yb, xa:xb]
+            pix = cell[cm]
+            if len(pix) > 24:
+                l = pix @ np.array([0.299, 0.587, 0.114], np.float32)
+                sel = pix[l >= np.percentile(l, 55)]
+                light[gy, gx] = np.median(sel, axis=0)
+                have[gy, gx] = True
+    for _ in range(8):
+        for gy in range(GH):
+            for gx in range(GW):
+                if not have[gy, gx]:
+                    nb = []
+                    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        y2, x2 = gy + dy, gx + dx
+                        if 0 <= y2 < GH and 0 <= x2 < GW and have[y2, x2]:
+                            nb.append(light[y2, x2])
+                    if nb:
+                        light[gy, gx] = np.mean(nb, axis=0)
+                        have[gy, gx] = True
+    sheet = cv2.resize(light, (w, h), interpolation=cv2.INTER_CUBIC)
+    sheet = cv2.GaussianBlur(sheet, (0, 0), 10)
+
+    # ---- 3. composite: photo pixels kept outside the ink mask, sheet + grain inside --
+    a = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 2.4)
+    a = np.clip(a * 1.9, 0, 1)[..., None]
+    grain = _paper_grain(h, w, seed + 5, amp=1.30, row_amp=0.45, fiber_amp=0.55)
+    out = reg * (1 - a) + (sheet + grain) * a
+
+    # ---- 4. depth: bezel inner shadow (AO), corner vignette, lamp bloom, ivory grain --
+    yy = ((np.arange(h, dtype=np.float32) + 0.5) / h)[:, None]
+    xx = ((np.arange(w, dtype=np.float32) + 0.5) / w)[None, :]
+    d_side = np.minimum(xx, 1 - xx) * (w / S)        # design px from left/right glass edge
+    d_top = yy * (h / S)
+    d_bot = (1 - yy) * (h / S)
+    d_cor = np.sqrt(d_side ** 2 + np.minimum(d_top, d_bot) ** 2)
+    shade = (0.90 + 0.10 * np.clip(d_side / 11.0, 0, 1) ** 0.70)          # side bezel AO
+    shade = shade * (0.90 + 0.10 * np.clip(d_top / 7.0, 0, 1) ** 0.85)    # top bezel AO
+    shade = shade * (0.93 + 0.07 * np.clip(d_bot / 5.0, 0, 1))            # bottom edge shadow
+    shade = shade * (1.0 - 0.16 * np.exp(-(d_cor / 15.0) ** 2))           # corner AO
+    shade = shade * (1.0 - 0.045 * (((xx - 0.5) * 2) ** 2 * 0.6 + ((yy - 0.5) * 2) ** 2 * 0.4))  # vignette
+    out *= shade[..., None]
+
+    # deep warm amber lamp bloom under the top bezel (hot core + wide amber halo)
+    halo = np.exp(-((xx - 0.5) / 0.30) ** 2) * np.exp(-np.clip(d_top - 1.0, 0, None) / 30.0)
+    core = np.exp(-((xx - 0.5) / 0.17) ** 2) * np.exp(-((d_top - 1.5) / 7.5) ** 2)
+    out += halo[..., None] * np.array([14, 5, -7], np.float32)
+    out += core[..., None] * np.array([20, 9, -10], np.float32)
+
+    # extra fine grain everywhere so the filled areas match the photo paper texture
+    out += _paper_grain(h, w, seed + 23, amp=0.75, row_amp=0.25, fiber_amp=0.35) * a
+
+    arr[Y0:Y1, X0:X1] = np.clip(out, 0, 255)
     return arr
 
 
-def draw_meter_dial(base_rgba, m):
-    """Draw clean dial scale / script / texts on an RGBA PIL image (2x)."""
-    lay = Image.new('RGBA', base_rgba.size, (0, 0, 0, 0))
+def _gloss_alpha(u):
+    """Glass-cover diagonal specular sheen profile (u: 0 = top-left, 1 = bottom-right).
+    Shared shape with PluginEditor.cpp (paintGlassGloss)."""
+    a = 0.050 * np.exp(-((u - 0.355) / 0.048) ** 2)
+    a = a + 0.030 * np.exp(-((u - 0.405) / 0.012) ** 2)
+    a = a + 0.034 * np.exp(-((u - 0.745) / 0.032) ** 2)
+    a = a + 0.016 * np.exp(-((u - 0.775) / 0.010) ** 2)
+    return a
+
+
+def draw_glass_gloss(img):
+    """Very subtle glass-cover overlay drawn AFTER the needle: diagonal specular
+    reflection bands + faint bottom reflection lines (mirrors PluginEditor.cpp)."""
+    for m in (METER_L, METER_R):
+        x0, y0, x1, y1 = m['x0'], m['y0'], m['x1'], m['y1']
+        X0, Y0 = int(round((x0 + 0.6) * S)), int(round((y0 + 0.6) * S))
+        X1, Y1 = int(round((x1 - 0.6) * S)), int(round((y1 - 0.6) * S))
+        w, h = X1 - X0, Y1 - Y0
+        yy = ((np.arange(h, dtype=np.float32) + 0.5) / h)[:, None]
+        xx = ((np.arange(w, dtype=np.float32) + 0.5) / w)[None, :]
+        u = 0.40 * xx + 0.60 * yy
+        a = _gloss_alpha(u)
+        # bottom reflection lines (very soft) just above the glass bottom edge
+        d_bot = yy * (h / S)
+        hd = h / S
+        ends = 1.0 - 0.65 * ((2 * xx - 1) ** 2) ** 1.2
+        a = a + 0.060 * np.exp(-((d_bot - (hd - 4.8)) / 1.05) ** 2) * ends
+        a = a + 0.032 * np.exp(-((d_bot - (hd - 2.7)) / 0.75) ** 2) * ends
+        lay = np.zeros((h, w, 4), np.float32)
+        lay[..., 0] = 251
+        lay[..., 1] = 252
+        lay[..., 2] = 255
+        lay[..., 3] = np.clip(a, 0, 0.30) * 255.0
+        im = Image.fromarray(np.clip(lay, 0, 255).astype(np.uint8), 'RGBA')
+        img.alpha_composite(im, (X0, Y0))
+    return img
+
+
+def draw_meter_dial(base_rgba, m, seed=11):
+    """Draw the clean VU dial at 4x design supersampling (crisp anti-aliased ink):
+    brown 12..16 dB zone, arc, long/medium/short tick hierarchy, 0..16 numerals,
+    'Javry' script, 'GAIN REDUCTION dB', 'VU', dial-card bottom rule and the
+    pivoting hub dome; ink gets a subtle vintage print mottling."""
+    SS = 4                                           # supersample px per design px
+    pad = 3.0
+    rx0, ry0 = m['x0'] - pad, m['y0'] - pad
+    rx1, ry1 = m['x1'] + pad, m['y1'] + pad
+    wpx, hpx = int(round((rx1 - rx0) * SS)), int(round((ry1 - ry0) * SS))
+    lay = Image.new('RGBA', (wpx, hpx), (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
+
     cx, py = m['cx'], m['py']
     R = DIAL_R
-    INK = (54, 40, 22)
-    INK_SOFT = (74, 56, 34)
-    RED = (128, 62, 38)
+    INK = (46, 33, 18)
+    INK_SOFT = (72, 55, 33)
+    RED = (126, 56, 32)
 
     def P(r, gr):
-        return arc_pt(cx, py, r, dial_angle(gr))
+        x, y = arc_pt(cx, py, r, dial_angle(gr))
+        return ((x - rx0) * SS, (y - ry0) * SS)
 
-    # --- red/brown zone 12..16 dB (inside the arc)
-    steps = 24
+    def A(r, deg):
+        x, y = arc_pt(cx, py, r, deg)
+        return ((x - rx0) * SS, (y - ry0) * SS)
+
+    def font_at(path, px):
+        return ImageFont.truetype(path, int(round(px * SS)))
+
+    def stamp_ink(cx_d, cy_d, s, fnt, fill, spacing=0.0):
+        """Draw text so the centre of its ink bbox lands on (cx_d, cy_d) design px."""
+        tw, th = int(480 * SS), int(120 * SS)
+        mk = Image.new('L', (tw, th), 0)
+        md = ImageDraw.Draw(mk)
+        asc, desc = fnt.getmetrics()
+        wl = sum(fnt.getlength(ch) + spacing * SS for ch in s) - spacing * SS
+        ccx = (tw - wl) / 2.0
+        for ch in s:
+            md.text((ccx, th / 2.0 - (asc + desc) / 2.0 + asc), ch, font=fnt, fill=255)
+            ccx += fnt.getlength(ch) + spacing * SS
+        mn = np.asarray(mk).astype(np.float32) / 255.0
+        ys, xs = np.where(mn > 0.03)
+        x0_, x1_, y0_, y1_ = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+        sub = mn[y0_:y1_, x0_:x1_]
+        col = np.array(fill, np.float32)
+        rgb = np.dstack([np.full_like(sub, col[0]), np.full_like(sub, col[1]), np.full_like(sub, col[2]),
+                         np.clip(sub * 255.0, 0, 255)]).astype(np.uint8)
+        X = int(round((cx_d - rx0) * SS - (x1_ - x0_) / 2.0))
+        Y = int(round((cy_d - ry0) * SS - (y1_ - y0_) / 2.0))
+        lay.alpha_composite(Image.fromarray(rgb, 'RGBA'), (X, Y))
+
+    # --- brown zone 12..16 dB (inside the arc) -----------------------------------------
+    steps = 64
     outer, inner = [], []
     for i in range(steps + 1):
         gr = 12.0 + 4.0 * i / steps
-        outer.append(tuple(v * S for v in P(R - 1.2, gr)))
-        inner.append(tuple(v * S for v in P(R - 10.5, gr)))
-    d.polygon(outer + inner[::-1], fill=(148, 108, 74, 235))
+        outer.append(P(R - 1.5, gr))
+        inner.append(P(R - 9.8, gr))
+    d.polygon(outer + inner[::-1], fill=(147, 102, 64, 236))
+    # thin darker rim along the zone's inner edge for crispness
+    rim = [P(R - 9.8, 12.0 + 4.0 * i / steps) for i in range(steps + 1)]
+    d.line(rim, fill=(112, 74, 44, 200), width=int(round(0.75 * SS)), joint='curve')
 
-    # --- arc line (angle space, -58 .. +58 deg)
-    pts = [tuple(v * S for v in arc_pt(cx, py, R, -DIAL_HALF_DEG + 2 * DIAL_HALF_DEG * i / 120.0)) for i in range(121)]
-    d.line(pts, fill=INK + (255,), width=int(round(2.0 * S)), joint='curve')
+    # --- arc line (-58 .. +58 deg) -------------------------------------------------------
+    pts = [A(R, -DIAL_HALF_DEG + 2 * DIAL_HALF_DEG * i / 240.0) for i in range(241)]
+    d.line(pts, fill=INK + (255,), width=int(round(1.9 * SS)), joint='curve')
+    for gr in (0.0, 16.0):
+        ex, ey = P(R, gr)
+        rr = 1.0 * SS
+        d.ellipse([ex - rr, ey - rr, ex + rr, ey + rr], fill=(RED if gr == 16.0 else INK) + (255,))
 
-    # --- ticks every 0.5 dB
+    # --- ticks every 0.5 dB: strong long / medium / short hierarchy ---------------------
     for i in range(0, 33):
         gr = i * 0.5
-        ang = dial_angle(gr)
-        major = (i % 4 == 0)      # even dB
-        odd = (i % 2 == 2)        # odd dB
-        if major:
-            r0, r1, wdt = R - 8.5, R + 10.5, 1.9
-        elif odd:
-            r0, r1, wdt = R - 5.0, R + 8.5, 1.5
-        else:
-            r0, r1, wdt = R + 0.5, R + 8.0, 1.2
+        if i % 4 == 0:                 # even dB: long major
+            r0, r1, wdt = R - 9.0, R + 12.5, 1.80
+        elif i % 2 == 2:               # odd dB: medium
+            r0, r1, wdt = R - 5.5, R + 9.5, 1.45
+        else:                          # half dB: short
+            r0, r1, wdt = R + 1.5, R + 8.5, 1.00
+        if gr == 0.0 or gr == 16.0:    # end stops slightly bolder
+            wdt += 0.55
+            r1 += 1.6
         col = RED if gr >= 12.0 else INK
-        p0 = arc_pt(cx, py, r0, ang)
-        p1 = arc_pt(cx, py, r1, ang)
-        d.line([p0[0] * S, p0[1] * S, p1[0] * S, p1[1] * S], fill=col + (255,), width=int(round(wdt * S)))
+        p0 = P(r0, gr)
+        p1 = P(r1, gr)
+        d.line([p0, p1], fill=col + (255,), width=int(round(wdt * SS)))
+        # rounded tick end
+        rr = wdt * SS * 0.5
+        d.ellipse([p1[0] - rr, p1[1] - rr, p1[0] + rr, p1[1] + rr], fill=col + (255,))
 
-    # --- numbers 0..16 (every 2 dB)
-    f_num = font(F_SANSB, 23.0)
+    # --- numerals 0..16 every 2 dB ---------------------------------------------------------
+    f_num = font_at(F_SANSB, 23.5)
     for gr in range(0, 17, 2):
-        p = P(R + 23.0, gr)
-        col = RED if gr >= 14 else INK
-        draw_text(d, p[0], p[1], str(gr), f_num, col, 'mm')
+        nx_, ny_ = arc_pt(cx, py, R + 23.5, dial_angle(gr))
+        stamp_ink(nx_, ny_, str(gr), f_num, RED if gr >= 14 else INK)
 
-    # --- Javry script
-    f_logo = font(F_LOBSTER, 42.0)
-    draw_text(d, cx, 234.0, 'Javry', f_logo, INK, 'mm')
+    # --- Javry script ------------------------------------------------------------------------
+    f_logo = font_at(F_LOBSTER, 42.0)
+    stamp_ink(cx, 233.5, 'Javry', f_logo, INK)
 
-    # --- GAIN REDUCTION dB
-    f_cap = font(F_SANSB, 10.8)
-    draw_text(d, cx, 267.0, 'GAIN REDUCTION  dB', f_cap, INK_SOFT, 'mm', spacing=0.7)
+    # --- GAIN REDUCTION dB / VU ----------------------------------------------------------------
+    f_cap = font_at(F_SANSB, 10.8)
+    stamp_ink(cx, 266.5, 'GAIN REDUCTION  dB', f_cap, INK_SOFT, spacing=0.7)
+    f_vu = font_at(F_SANSB, 19.5)
+    stamp_ink(cx + 146.0, 249.0, 'VU', f_vu, INK_SOFT, spacing=1.0)
 
-    # --- VU (right side)
-    f_vu = font(F_SANSB, 19.5)
-    draw_text(d, cx + 146.0, 249.0, 'VU', f_vu, INK_SOFT, 'mm', spacing=1.0)
+    # --- dial-card bottom rule line (thin warm ink rule + faint highlight below) -------------
+    yl = (288.4 - ry0) * SS
+    d.line([(m['x0'] + 2.0 - rx0) * SS, yl, (m['x1'] - 2.0 - rx0) * SS, yl],
+           fill=(116, 90, 60, 170), width=int(round(1.0 * SS)))
+    d.line([(m['x0'] + 2.0 - rx0) * SS, yl + 1.7 * SS, (m['x1'] - 2.0 - rx0) * SS, yl + 1.7 * SS],
+           fill=(255, 246, 224, 46), width=int(round(0.8 * SS)))
 
-    # --- glass bottom rule line (like the photo's dial card bottom edge)
-    d.line([(m['x0'] + 1.2) * S, 288.0 * S, (m['x1'] - 1.2) * S, 288.0 * S], fill=(150, 120, 84, 150),
-           width=int(round(1.15 * S)))
-
-    # --- hub dome at the pivot (clipped to glass; rises from the bottom card margin)
-    gx0, gy0, gx1, gy1 = m['x0'], m['y0'], m['x1'], m['y1']
-    hub = Image.new('RGBA', base_rgba.size, (0, 0, 0, 0))
+    # --- pivot hub dome (clipped to the glass; sits on the card bottom edge) ------------------
+    hub = Image.new('RGBA', (wpx, hpx), (0, 0, 0, 0))
     hd = ImageDraw.Draw(hub)
-    hd.ellipse([(cx - 21.5) * S, (294.8 - 13.2) * S, (cx + 21.5) * S, (294.8 + 13.2) * S], fill=(46, 33, 16, 255))
-    hd.ellipse([(cx - 17.5) * S, (294.2 - 10.4) * S, (cx + 17.5) * S, (294.2 + 10.4) * S], fill=(70, 52, 28, 255))
-    hd.ellipse([(cx - 10.0) * S, (293.8 - 6.5) * S, (cx + 10.0) * S, (293.8 + 6.5) * S], fill=(34, 24, 12, 255))
-    # clip hub to the glass rectangle so its lower half disappears behind the bezel
-    clipm = Image.new('L', base_rgba.size, 0)
-    ImageDraw.Draw(clipm).rectangle([gx0 * S, gy0 * S, gx1 * S, gy1 * S], fill=255)
-    hub.putalpha(Image.composite(hub.getchannel('A'), Image.new('L', base_rgba.size, 0), clipm))
+    hcx, hcy = cx, 295.6
+
+    def ell(rx, ry, fill, dx=0.0, dy=0.0):
+        hd.ellipse([((hcx + dx - rx) - rx0) * SS, ((hcy + dy - ry) - ry0) * SS,
+                    ((hcx + dx + rx) - rx0) * SS, ((hcy + dy + ry) - ry0) * SS], fill=fill)
+
+    ell(24.5, 13.4, (64, 44, 22, 70))                 # soft contact shadow on the card
+    ell(21.6, 11.4, (42, 29, 15, 255))                # dome rim
+    ell(19.4, 9.9, (66, 47, 25, 255), dx=-0.5, dy=-0.4)   # lit upper shell
+    ell(16.2, 8.0, (30, 21, 10, 255), dy=0.3)         # inner core
+    # rim light on the dome's upper-left arc
+    rl = Image.new('RGBA', (wpx, hpx), (0, 0, 0, 0))
+    rld = ImageDraw.Draw(rl)
+    rld.arc([((hcx - 20.6) - rx0) * SS, ((hcy - 10.6) - ry0) * SS,
+             ((hcx + 20.6) - rx0) * SS, ((hcy + 10.6) - ry0) * SS],
+            start=196, end=330, fill=(150, 116, 70, 120), width=int(round(0.7 * SS)))
+    hub = Image.alpha_composite(hub, rl)
+    # small specular glint
+    hd = ImageDraw.Draw(hub)
+    hd.ellipse([((hcx - 9.8) - rx0) * SS, ((hcy - 8.2) - ry0) * SS,
+                ((hcx - 5.2) - rx0) * SS, ((hcy - 6.1) - ry0) * SS], fill=(206, 172, 122, 34))
+    # clip the hub to the glass rectangle so its lower half disappears behind the card edge
+    clipm = Image.new('L', (wpx, hpx), 0)
+    ImageDraw.Draw(clipm).rectangle([(m['x0'] - rx0) * SS, (m['y0'] - ry0) * SS,
+                                     (m['x1'] - rx0) * SS, (m['y1'] - ry0) * SS], fill=255)
+    hub.putalpha(Image.composite(hub.getchannel('A'), Image.new('L', (wpx, hpx), 0), clipm))
     lay = Image.alpha_composite(lay, hub)
 
-    out = Image.alpha_composite(base_rgba, lay)
+    # --- vintage ink mottling: modulate ink density with fine print-grain noise --------------
+    rng = np.random.default_rng(seed + 101)
+    ns = (max(2, hpx // 3), max(2, wpx // 3))
+    n = rng.normal(0.0, 1.0, ns).astype(np.float32)
+    n = cv2.GaussianBlur(n, (0, 0), 1.1)
+    n = cv2.resize(n, (wpx, hpx), interpolation=cv2.INTER_LINEAR)
+    n = np.clip(1.0 + 0.075 * n, 0.70, 1.0)
+    la = np.asarray(lay).astype(np.float32)
+    la[..., 3] *= n
+    lay = Image.fromarray(np.clip(la, 0, 255).astype(np.uint8), 'RGBA')
+
+    # --- downsample 4x -> 2x (design x S) and composite on the canvas --------------------------
+    w2, h2 = int(round((rx1 - rx0) * S)), int(round((ry1 - ry0) * S))
+    lay2 = lay.resize((w2, h2), Image.LANCZOS)
+    out = base_rgba.copy()
+    out.alpha_composite(lay2, (int(round(rx0 * S)), int(round(ry0 * S))))
     return out
 
 
@@ -465,12 +661,10 @@ def step_meters(base_rgba):
     arr = np.asarray(base_rgba.convert('RGB')).astype(np.float32)
     for name, m in (('L', METER_L), ('R', METER_R)):
         arr = rebuild_glass_face(arr, m, seed=11 if name == 'L' else 17)
-        # wipe any baked hub / needle-foot remnants in the glass bottom margin band
-        arr = rect_fill(arr, m['cx'] - 70.0, 288.8, m['cx'] + 70.0, 297.5, seed=41 if name == 'L' else 43)
     cleaned = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
     cleaned.save(f'{WORK}/meters_clean.png')
     for name, m in (('L', METER_L), ('R', METER_R)):
-        cleaned = draw_meter_dial(cleaned, m)
+        cleaned = draw_meter_dial(cleaned, m, seed=11 if name == 'L' else 17)
     return cleaned
 
 
@@ -582,9 +776,64 @@ def step_plate(base_rgba):
 
 # ================================================================== 4. watermark, face, signature
 def step_watermark(base_rgba):
+    """Remove the bottom-right diamond watermark (✦) with zero trace.
+
+    The mark is masked from the photo itself (bright pixels over the brushed navy,
+    largest blob only, dilated to swallow the anti-aliased edge), then each masked row
+    is rebuilt with the local anchor interpolation PLUS real brushed-steel detail
+    (high-pass residual) borrowed from a clean patch of the same chassis (donor shifted
+    +70 / -60 design px, chosen where there is no signature / scratch):
+      fill(x) = detail_donor(x) + linear(anchor_L - detail_donor(a), anchor_R - detail_donor(b))
+    so the fill matches the surrounding pixels at both row ends exactly while the
+    horizontal brush streaks run straight through - no rectangle, no seam, no blur patch."""
     arr = np.asarray(base_rgba.convert('RGB')).astype(np.float32)
-    arr = rect_fill(arr, 1256.0, 553.0, 1320.0, 613.0, seed=303)
-    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
+
+    bx0, by0, bx1, by1 = 1250.0, 546.0, 1326.0, 622.0       # design-px search box around the mark
+    X0, Y0, X1, Y1 = [int(round(v * S)) for v in (bx0, by0, bx1, by1)]
+    sub = arr[Y0:Y1, X0:X1]
+    lum = lum_of(sub)
+    bg = float(np.median(lum))
+    m = (lum > bg + 22.0).astype(np.uint8)
+    num, lbl, stats, _ = cv2.connectedComponentsWithStats(m, 8)
+    if num > 1:
+        best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        m = (lbl == best).astype(np.uint8)
+    m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(3.4 * S) | 1, int(3.4 * S) | 1)))
+    mask = np.zeros(arr.shape[:2], bool)
+    mask[Y0:Y1, X0:X1] = m > 0
+
+    # high-pass detail (brushed streaks) for the rows we need
+    sigma = 6.0 * S
+    k = int(sigma * 3) | 1
+    smooth = cv2.GaussianBlur(arr, (k, 1), sigmaX=sigma, sigmaY=0)
+    detail = arr - smooth
+
+    DONOR_DX, DONOR_DY = 70 * S, -60 * S
+    out = arr.copy()
+    pad = 3 * S
+    for yy in np.where(mask.any(axis=1))[0]:
+        xs = np.where(mask[yy])[0]
+        runs, st, pv = [], xs[0], xs[0]
+        for x in xs[1:]:
+            if x == pv + 1:
+                pv = x
+            else:
+                runs.append((st, pv)); st = x; pv = x
+        runs.append((st, pv))
+        for a_, b_ in runs:
+            L = arr[yy, a_ - pad:a_].mean(axis=0)
+            R = arr[yy, b_ + 1:b_ + 1 + pad].mean(axis=0)
+            n = b_ - a_ + 1
+            t = (np.arange(n, dtype=np.float32) + 0.5) / n
+            dxs = np.arange(a_, b_ + 1) + DONOR_DX
+            dys = np.full(n, yy + DONOR_DY)
+            d_ = detail[dys, dxs]
+            Lp = L - d_[0]
+            Rp = R - d_[-1]
+            base = Lp[None, :] * (1 - t[:, None]) + Rp[None, :] * t[:, None]
+            out[yy, a_:b_ + 1] = base + d_
+
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
 
 
 def extract_face_alpha():
@@ -653,7 +902,12 @@ def render_preview(base_rgba, state):
     lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
 
-    # ---- VU needles
+    # ---- VU needles: soft drop shadow -> tapered black needle -> glossy pivot cap
+    S4 = S * 2                                             # 4x design supersampling for AA edges
+    shl2 = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shl2)
+    lay4 = Image.new('RGBA', (img.size[0] * 2, img.size[1] * 2), (0, 0, 0, 0))
+    d4 = ImageDraw.Draw(lay4)
     for ch, m in enumerate((METER_L, METER_R)):
         gr = max(0.0, min(DIAL_MAX_DB, state['needles'][ch]))
         ang = dial_angle(gr)
@@ -661,18 +915,37 @@ def render_preview(base_rgba, state):
         dx, dy = math.sin(a), -math.cos(a)
         nx, ny = math.cos(a), math.sin(a)
         px_, py_ = m['cx'], m['py']
-        L = DIAL_R - 3.5
-        w0, w1 = 2.2, 0.7
+        L = DIAL_R - 3.2
+        w0, w1 = 2.15, 0.55
         P0 = (px_ + nx * w0, py_ + ny * w0)
         P1 = (px_ - nx * w0, py_ - ny * w0)
         P2 = (px_ + dx * L - nx * w1, py_ + dy * L - ny * w1)
         P3 = (px_ + dx * L + nx * w1, py_ + dy * L + ny * w1)
-        # shadow
-        off = 1.5
-        d.polygon([((x + off) * S, (y + off * 0.7) * S) for x, y in (P0, P1, P2, P3)], fill=(30, 22, 10, 70))
-        d.polygon([(x * S, y * S) for x, y in (P0, P1, P2, P3)], fill=(26, 18, 12, 255))
 
-    img = Image.alpha_composite(img, lay)
+        # soft drop shadow (below / right offset, blurred)
+        sd.polygon([((x + 1.9) * S, (y + 1.45) * S) for x, y in (P0, P1, P2, P3)], fill=(26, 18, 9, 125))
+
+        # tapered needle body + faint centre sheen (4x layer)
+        d4.polygon([(x * S4, y * S4) for x, y in (P0, P1, P2, P3)], fill=(24, 17, 11, 255))
+        bx_, by_ = px_ + dx * 5.0, py_ + dy * 5.0
+        tx_, ty_ = px_ + dx * (L - 7.0), py_ + dy * (L - 7.0)
+        d4.line([bx_ * S4, by_ * S4, tx_ * S4, ty_ * S4], fill=(84, 64, 40, 85), width=int(round(0.5 * S4)))
+
+        # glossy pivot cap (domed metal cap at the needle foot)
+        def E(rx, ry_, fill, dx_=0.0, dy_=0.0):
+            d4.ellipse([(px_ + dx_ - rx) * S4, (py_ + dy_ - ry_) * S4,
+                        (px_ + dx_ + rx) * S4, (py_ + dy_ + ry_) * S4], fill=fill)
+        E(4.3, 4.3, (18, 13, 7, 255))
+        E(3.0, 3.0, (86, 64, 38, 255), dx_=-0.4, dy_=-0.7)
+        E(1.5, 1.4, (158, 126, 82, 200), dx_=-0.7, dy_=-1.1)
+        E(0.6, 0.6, (240, 218, 174, 215), dx_=-0.7, dy_=-1.2)
+
+    shl2 = shl2.filter(ImageFilter.GaussianBlur(1.15 * S))
+    img = Image.alpha_composite(img, shl2)
+    img = Image.alpha_composite(img, lay4.resize(img.size, Image.LANCZOS))
+
+    # ---- glass cover: subtle diagonal speculars + bottom reflection lines (over needle)
+    img = draw_glass_gloss(img)
 
     # ---- knob pointers
     lay = Image.new('RGBA', img.size, (0, 0, 0, 0))
@@ -801,7 +1074,7 @@ def default_state():
                     'tbar': False, 'autoGain': False, 'bypass': False},
         'text': {
             'recoveryL': '0.6 s', 'outputL': '0.0 dB', 'dualInput': '+3.0 dB', 'outputR': '0.0 dB',
-            'recoveryR': '4.0 s', 'thresholdL': '-10.0 dB', 'attackL': '30 ms', 'mix': '100 %',
+            'recoveryR': '4 s', 'thresholdL': '-10.0 dB', 'attackL': '30 ms', 'mix': '100 %',
             'attackR': '50 ms', 'thresholdR': '-16.0 dB',
         },
     }

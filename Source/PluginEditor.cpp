@@ -256,7 +256,7 @@ juce::String JavryVariMuAudioProcessorEditor::formatValue (const KnobDef& k, flo
 
     if (id == JavryVariMuAudioProcessor::paramRecoveryL || id == JavryVariMuAudioProcessor::paramRecoveryR)
     {
-        static const char* rec[] = { "0.2 s", "0.4 s", "0.6 s", "4.0 s", "8.0 s" };
+        static const char* rec[] = { "0.2 s", "0.4 s", "0.6 s", "4 s", "8 s" };   // matches the APVTS choice strings + plate labels
         return rec[juce::jlimit (0, 4, (int) std::lround (v))];
     }
     if (id == JavryVariMuAudioProcessor::paramAttackL || id == JavryVariMuAudioProcessor::paramAttackR)
@@ -351,6 +351,9 @@ void JavryVariMuAudioProcessorEditor::paint (juce::Graphics& g)
     paintNeedle (g, 0, needleDb[0]);
     paintNeedle (g, 1, needleDb[1]);
 
+    // glass-cover sheen + bottom reflection lines over the needles
+    paintGlassGloss (g);
+
     // value read-outs under the knobs
     paintValueTexts (g);
 }
@@ -363,6 +366,7 @@ void JavryVariMuAudioProcessorEditor::paintNeedle (juce::Graphics& g, int ch, fl
     const float nx = std::cos (ang), ny = std::sin (ang);
     const float px = kPivotX[ch], py = kPivotY;
 
+    // tapered black needle: broad at the hub (kNeedleBase), fine at the tip (kNeedleTip)
     juce::Path needle;
     needle.startNewSubPath (px + nx * kNeedleBase, py + ny * kNeedleBase);
     needle.lineTo (px + dx * kNeedleLen + nx * kNeedleTip, py + dy * kNeedleLen + ny * kNeedleTip);
@@ -370,21 +374,84 @@ void JavryVariMuAudioProcessorEditor::paintNeedle (juce::Graphics& g, int ch, fl
     needle.lineTo (px - nx * kNeedleBase, py - ny * kNeedleBase);
     needle.closeSubPath();
 
-    // soft shadow on the ivory dial
+    // soft drop shadow (below / right offset, blurred) falling on the ivory dial
     {
-        juce::Path sh (needle);
-        sh.applyTransform (juce::AffineTransform::translation (1.5f, 0.9f));
-        g.setColour (juce::Colour::fromRGBA (40, 28, 12, 70));
-        g.fillPath (sh);
+        const juce::DropShadow shadow (juce::Colour::fromRGBA (26, 18, 9, 125), 2, juce::Point<int> (2, 1));
+        shadow.drawForPath (g, needle);
     }
-    g.setColour (juce::Colour::fromRGBA (28, 20, 12, 255));
+
+    // needle body
+    g.setColour (juce::Colour::fromRGBA (24, 17, 11, 255));
     g.fillPath (needle);
 
-    // pivot cap (sits inside the hub dome of the faceplate)
-    g.setColour (juce::Colour::fromRGBA (30, 21, 10, 255));
-    g.fillEllipse (juce::Rectangle<float> (6.4f, 6.4f).withCentre ({ px, py }));
-    g.setColour (juce::Colour::fromRGBA (92, 70, 42, 255));
-    g.fillEllipse (juce::Rectangle<float> (2.6f, 2.6f).withCentre ({ px, py }));
+    // faint centre sheen along the needle
+    {
+        const float s0 = 5.0f, s1 = kNeedleLen - 7.0f;
+        g.setColour (juce::Colour::fromRGBA (84, 64, 40, 85));
+        g.drawLine (px + dx * s0, py + dy * s0, px + dx * s1, py + dy * s1, 0.5f);
+    }
+
+    // glossy pivot cap (domed metal cap at the needle foot)
+    g.setColour (juce::Colour::fromRGBA (18, 13, 7, 255));
+    g.fillEllipse (juce::Rectangle<float> (8.6f, 8.6f).withCentre ({ px, py }));
+    g.setColour (juce::Colour::fromRGBA (86, 64, 38, 255));
+    g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ px - 0.4f, py - 0.7f }));
+    g.setColour (juce::Colour::fromRGBA (158, 126, 82, 200));
+    g.fillEllipse (juce::Rectangle<float> (3.0f, 2.8f).withCentre ({ px - 0.7f, py - 1.1f }));
+    g.setColour (juce::Colour::fromRGBA (240, 218, 174, 215));
+    g.fillEllipse (juce::Rectangle<float> (1.2f, 1.2f).withCentre ({ px - 0.7f, py - 1.2f }));
+}
+
+//==============================================================================
+float JavryVariMuAudioProcessorEditor::glossAlpha (float u) noexcept
+{
+    auto bump = [] (float x, float c, float s) noexcept { const float t = (x - c) / s; return std::exp (-t * t); };
+    return 0.050f * bump (u, 0.355f, 0.048f) + 0.030f * bump (u, 0.405f, 0.012f)
+         + 0.034f * bump (u, 0.745f, 0.032f) + 0.016f * bump (u, 0.775f, 0.010f);
+}
+
+//==============================================================================
+void JavryVariMuAudioProcessorEditor::paintGlassGloss (juce::Graphics& g) const
+{
+    // Very subtle glass-cover overlay drawn OVER the needles: diagonal specular
+    // reflection bands (u = 0.40 * x + 0.60 * y across the glass) + faint bottom
+    // reflection lines.  Mirrors tools/build_panel.py draw_glass_gloss / _gloss_alpha.
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float x0 = kMeterX0[ch] + 0.6f, x1 = kMeterX1[ch] - 0.6f;
+        const float y0 = kMeterY0 + 0.6f, y1 = kMeterY1 - 0.6f;
+        const float w = x1 - x0, h = y1 - y0;
+
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (juce::Rectangle<float> (x0, y0, w, h).toNearestInt());
+
+        // diagonal specular sheen: gradient vector v with v / |v|^2 = (0.40 / w, 0.60 / h)
+        const float ax = 0.40f / w, ay = 0.60f / h;
+        const float n2 = ax * ax + ay * ay;
+        const float vx = ax / n2, vy = ay / n2;
+
+        juce::ColourGradient grad (juce::Colour::fromRGBA (251, 252, 255, 0), x0, y0,
+                                   juce::Colour::fromRGBA (251, 252, 255, 0), x0 + vx, y0 + vy, false);
+        for (int i = 1; i < 64; ++i)
+        {
+            const float u = (float) i / 64.0f;
+            const float a = juce::jlimit (0.0f, 0.30f, glossAlpha (u));
+            grad.addColour ((double) u, juce::Colour::fromRGBA (251, 252, 255, juce::roundToInt (a * 255.0f)));
+        }
+        g.setGradientFill (grad);
+        g.fillRect (x0, y0, w, h);
+
+        // faint bottom reflection lines just above the glass bottom edge
+        const float lx0 = x0 + 10.0f, lx1 = x1 - 10.0f;
+        for (int k = 0; k < 3; ++k)
+        {
+            const int a = (k == 1) ? 15 : 8;                      // 0.059 / 0.031
+            g.setColour (juce::Colour::fromRGBA (251, 252, 255, a));
+            g.fillRect (lx0, y1 - 5.2f + (float) k * 0.9f, lx1 - lx0, 0.95f);
+        }
+        g.setColour (juce::Colour::fromRGBA (251, 252, 255, 8));   // 0.032
+        g.fillRect (lx0, y1 - 3.0f, lx1 - lx0, 0.7f);
+    }
 }
 
 //==============================================================================

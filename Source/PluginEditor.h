@@ -95,7 +95,9 @@ private:
     void timerCallback() override;
     void repaintDesign (float x, float y, float w, float h);
     void paintNeedle (juce::Graphics&, int ch, float grDb) const;
+    void paintGlassGloss (juce::Graphics&) const;
     void paintValueTexts (juce::Graphics&) const;
+    static float glossAlpha (float u) noexcept;
     static juce::String formatValue (const KnobDef& k, float v);
 
     float designScale() const noexcept { return (float) getWidth() / (float) kDesignWidth; }

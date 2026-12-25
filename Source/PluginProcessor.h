@@ -11,13 +11,14 @@
 /**
     Javry Vari-Mu - stereo variable-bias (vari-mu) tube limiter / compressor (VST3).
 
-    A 2U brushed-lilac (lavender) rack faceplate in the spirit of the classic
-    6386 / 5670 / 6BA6 remote-cut-off tube stereo limiters: two large analog
-    needle VU meters (gain reduction 0..12 dB + red peak zone), a deep plum
+    A 2U dark-navy brushed-steel rack faceplate in the spirit of the classic
+    6386 / 5670 / 6BA6 remote-cut-off tube stereo limiters: two large warm
+    back-lit ivory VU meters (gain-reduction scale 0..16 dB, 0 at right, 12..16
+    brown zone; the needle reads VU-ballistic gain reduction only), a charcoal
     control plate with ten knurled knobs (RECOVERY, OUTPUT, DUAL INPUT, OUTPUT,
     RECOVERY / THRESHOLD, ATTACK, DRY/WET, ATTACK, THRESHOLD) and seven metal
-    toggles (COMPRESS|LIMIT, L-R|M-S, LINK, AUTO GAIN, HP SC, STD|T-BAR, BYPASS)
-    each with a soft LED.
+    toggles (COMPRESS|LIMIT, L-R|M-S, LINK, AUTO GAIN (ISO 226), HP SC (100 Hz),
+    STD|T-BAR, BYPASS) each with a soft LED.
 
     DSP (all in JavryVariMuDsp.h, juce-free, 64-bit double precision):
       variable-bias soft-plus tube gain cell driven by a 12AL5 feedback
