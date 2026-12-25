@@ -32,6 +32,11 @@
 //   14. DC blocker (2.5 Hz) and DC offset of the asymmetric harmonics.
 //   15. Stereo analog tolerance (+-0.03 dB), NaN/Inf/denormal safety, hot input,
 //       extreme settings (GR capped at 40 dB).
+//   16. GR = 0 always-on analog texture: nickel-core HF loss (-0.50 .. -0.90 dB
+//       @ 20 kHz, 44.1 / 48 / 96 kHz consistent), low-level even-order tube
+//       warmth (H2 1.6-2.0x at -24 .. -6 dBFS, 0 dBFS THD <= 4.5 %), 30 Hz
+//       high-level flux boost suppressed (<= +0.5 dB @ -6 dBFS) with the LF
+//       iron saturation harmonics retained.
 //==============================================================================
 
 #include "JavryVariMuDsp.h"
@@ -1302,6 +1307,122 @@ namespace
         }
     }
 
+    //==========================================================================
+    // 16. GR = 0 always-on Manley Vari-Mu texture
+    //     (nickel HF loss, low-level H2 warmth, 30 Hz flux boost suppression)
+    //==========================================================================
+    void testGrZeroTexture()
+    {
+        std::printf ("\n=== 16. GR = 0 analog texture: nickel HF loss, low-level H2 warmth, 30 Hz flux boost ===\n");
+        const double fs = 48000.0;
+
+        // ---- 16a. nickel-core HF loss: gentle first-order roll-off (~-0.68 dB @ 20 kHz) ----
+        {
+            double g2[3], g10[3], g18[3], g20[3];
+            const double rates[3] = { 44100.0, 48000.0, 96000.0 };
+            for (int i = 0; i < 3; ++i)
+            {
+                Parameters p = baseParams();
+                p.thresholdL = p.thresholdR = 6.0;          // GR = 0
+                double refG = 0.0;
+                {
+                    const SteadyResult r1 = measureSteady (rates[i], -30.0, p, 2.0, 1000.0, true);
+                    refG = 20.0 * std::log10 (std::max (1.0e-12, r1.harm.f1) / std::sqrt (2.0)) - (-30.0);
+                }
+                auto gain = [&] (double f)
+                {
+                    const SteadyResult r = measureSteady (rates[i], -30.0, p, 2.0, f, true);
+                    return (20.0 * std::log10 (std::max (1.0e-12, r.harm.f1) / std::sqrt (2.0)) - (-30.0)) - refG;
+                };
+                g2[i]  = gain (2000.0);
+                g10[i] = gain (10000.0);
+                g18[i] = gain (18000.0);
+                g20[i] = gain (20000.0);
+                std::printf ("     %.1f kHz host: 2k %+.3f | 10k %+.3f | 18k %+.3f | 20k %+.3f dB (rel 1 kHz, GR = 0)\n",
+                             rates[i] / 1000.0, g2[i], g10[i], g18[i], g20[i]);
+            }
+            bool hfRange = true, hfMono = true, hfFlat = true;
+            double mn = 1.0e9, mx = -1.0e9;
+            for (int i = 0; i < 3; ++i)
+            {
+                if (g20[i] > -0.50 || g20[i] < -0.90) hfRange = false;
+                if (! (g10[i] < g2[i] && g18[i] < g10[i] && g20[i] < g18[i])) hfMono = false;
+                if (std::abs (g2[i]) > 0.03) hfFlat = false;
+                mn = std::min (mn, g20[i]); mx = std::max (mx, g20[i]);
+            }
+            check (hfRange && hfFlat, "nickel-core HF loss: 2 kHz flat (|dev| <= 0.03 dB), 20 kHz -0.50 .. -0.90 dB",
+                   fmt ("48 kHz: 2k %+.3f, 20k %+.3f dB", g2[1], g20[1]));
+            check (hfMono && g10[1] <= -0.10 && g10[1] >= -0.30,
+                   "nickel-core HF loss: smooth 1st-order roll-off (2k > 10k > 18k > 20k, -0.10 .. -0.30 dB @ 10 kHz)",
+                   fmt ("10k %+.3f, 18k %+.3f, 20k %+.3f dB", g10[1], g18[1], g20[1]));
+            check (mx - mn <= 0.05,
+                   "nickel-core HF loss: sample-rate independent (44.1 / 48 / 96 kHz within 0.05 dB @ 20 kHz)",
+                   fmt4 ("44.1k %+.3f, 48k %+.3f, 96k %+.3f dB (spread %.3f dB)", g20[0], g20[1], g20[2], mx - mn));
+        }
+
+        // ---- 16b. low-level even-order tube warmth (H2) at GR = 0, 1 kHz STD ----
+        {
+            struct Pt { double lvl; double lo; double hi; } pts[3] = {
+                { -24.0, 0.045, 0.060 }, { -12.0, 0.180, 0.240 }, { -6.0, 0.350, 0.450 } };
+            double h[3] = { 0.0, 0.0, 0.0 };
+            bool rangeOk = true;
+            for (int i = 0; i < 3; ++i)
+            {
+                Parameters p = baseParams();
+                p.thresholdL = p.thresholdR = 6.0;          // GR = 0
+                const SteadyResult r = measureSteady (fs, pts[i].lvl, p, 2.0, 1000.0, true);
+                h[i] = r.harm.h[2];
+                if (h[i] < pts[i].lo || h[i] > pts[i].hi) rangeOk = false;
+            }
+            check (rangeOk,
+                   "GR = 0 tube warmth (STD 5670): H2 0.045-0.06 % @ -24, 0.18-0.24 % @ -12, 0.35-0.45 % @ -6 dBFS (1.6-2.0x)",
+                   fmt ("H2 %.3f / %.3f / %.3f %%", h[0], h[1], h[2]));
+            check (h[2] / std::max (1.0e-9, h[1]) > 1.8 && h[2] / std::max (1.0e-9, h[1]) < 2.1,
+                   "GR = 0 tube warmth: H2 grows linearly with level (H2(-6)/H2(-12) = 2.0x, small-signal curvature)",
+                   fmt ("%.2fx", h[2] / std::max (1.0e-9, h[1])));
+
+            // heat guard: 0 dBFS must stay soft (no over-saturation / hard clip), low DC
+            Parameters p = baseParams();
+            p.thresholdL = p.thresholdR = 6.0;
+            const SteadyResult r0 = measureSteady (fs, 0.0, p, 2.0, 1000.0, true);
+            const int n = (int) r0.L.size();
+            double mean = 0.0;
+            for (int i = n - 24000; i < n; ++i) mean += (double) r0.L[(size_t) i];
+            mean /= 24000.0;
+            check (r0.harm.thd <= 4.5 && r0.peak < 2.2 && r0.harm.h[2] > r0.harm.h[3],
+                   "GR = 0 at 0 dBFS: soft Class-A rounding only (THD <= 4.5 %, bounded peak, H2 > H3)",
+                   fmt5 ("THD %.2f %%, peak %.3f, H2 %.2f %% / H3 %.2f %%, DC %.1e", r0.harm.thd, r0.peak, r0.harm.h[2], r0.harm.h[3], mean));
+            check (std::abs (mean) < 1.0e-4, "GR = 0 at 0 dBFS: output DC offset < 1e-4", fmt ("mean %.2e", mean));
+        }
+
+        // ---- 16c. 30 Hz high-level flux boost suppressed, LF iron saturation texture kept ----
+        {
+            Parameters p = baseParams();
+            p.thresholdL = p.thresholdR = 6.0;              // GR = 0
+            auto at = [&] (double f, double lvl) { return measureSteady (fs, lvl, p, 2.0, f, true); };
+            const SteadyResult g30m12 = at (30.0, -12.0), g30m6 = at (30.0, -6.0), g30z = at (30.0, 0.0);
+            const SteadyResult g50m6 = at (50.0, -6.0), g100m6 = at (100.0, -6.0);
+            const double gn30m12 = g30m12.outRmsDb + 12.0, gn30m6 = g30m6.outRmsDb + 6.0, gn30z = g30z.outRmsDb;
+            const double gn50m6 = g50m6.outRmsDb + 6.0, gn100m6 = g100m6.outRmsDb + 6.0;
+            std::printf ("     30 Hz gain: -12 %+.2f, -6 %+.2f, 0 %+.2f dB | 50 Hz -6 %+.2f dB | 100 Hz -6 %+.2f dB\n",
+                         gn30m12, gn30m6, gn30z, gn50m6, gn100m6);
+            std::printf ("     LF iron saturation: H3 30 Hz %.2f %%, 50 Hz %.2f %%, 100 Hz %.2f %% (at -6 dBFS)\n",
+                         g30m6.harm.h[3], g50m6.harm.h[3], g100m6.harm.h[3]);
+            check (gn30m6 <= 0.5 && gn30m6 >= -1.0,
+                   "30 Hz -6 dBFS: flux boost suppressed - gain rise <= +0.5 dB (flat / natural roll-off)",
+                   fmt ("%+.2f dB", gn30m6));
+            check (gn30m12 <= 0.5 && gn30m12 >= -1.0 && gn30z <= 1.5,
+                   "30 Hz: no flux inflation at -12 dBFS or 0 dBFS either (natural LF response)",
+                   fmt ("-12 dBFS %+.2f dB, 0 dBFS %+.2f dB", gn30m12, gn30z));
+            check (gn50m6 <= 0.5 && gn50m6 >= -0.6 && std::abs (gn100m6) <= 0.30,
+                   "50 Hz / 100 Hz stay flat at -6 dBFS (within +0.5 / -0.6 and +-0.30 dB, tolerance included)",
+                   fmt ("50 Hz %+.2f dB, 100 Hz %+.2f dB", gn50m6, gn100m6));
+            check (g30m6.harm.h[3] >= 2.5 && g50m6.harm.h[3] >= 4.0 && g100m6.harm.h[3] >= 2.5,
+                   "LF iron saturation texture retained: H3 >= 2.5 % (30 Hz) / 4.0 % (50 Hz) / 2.5 % (100 Hz) at -6 dBFS",
+                   fmt ("H3 %.2f / %.2f / %.2f %%", g30m6.harm.h[3], g50m6.harm.h[3], g100m6.harm.h[3]));
+        }
+    }
+
 }
 
 int main()
@@ -1322,6 +1443,7 @@ int main()
     testAliasing();
     testIsoAndAutoGain();
     testDcAndSafety();
+    testGrZeroTexture();
 
     std::printf ("\n=============================================================\n");
     std::printf ("  %d / %d checks passed, %d failed\n", gChecks - gFailures, gChecks, gFailures);

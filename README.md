@@ -32,14 +32,30 @@ under the left meter and the **JasonPark** signature under the right meter.
 ## DSP chain (`Source/JavryVariMuDsp.h`, juce-free, 64-bit `double`)
 
 ```
-input -> input nickel transformer (8 Hz HP, 4 Hz leaky flux, flux saturation + hysteresis)
-      -> vari-mu tube gain cell  y = 2/k * (F(b) - F(b - k x)),  F = softplus,  k = 0.025
+input -> input nickel transformer (8 Hz HP, 4 Hz leaky flux with partial self-consistency,
+         flux saturation + hysteresis, first-order nickel HF loss shelf)
+      -> vari-mu tube gain cell  y = 2/k * (F(b) - F(b - k x)),  F = softplus,
+         k = 0.045 at GR = 0 (Class-A even-order warmth) relaxing to 0.025 as the tube is biased back
          sigma(b) = 1/(1 + e^-b),  2 sigma = 10^(-GR/20)      (feedback bias from the detector)
       -> Javry Class-A glue shaper (C3 smooth-knee 6-harmonic soft saturator, H2>H3>H4>H5>H6)
-      -> output nickel transformer
+      -> output nickel transformer (same model + HF loss shelf)
       -> 2.5 Hz DC blocker -> (per-channel ±0.03 dB tolerance) -> M-S decode -> makeup
       -> DRY/WET -> ISO-226 AUTO GAIN servo
  ```
+
+* **GR = 0 always-on analog texture** (what you hear the moment the plug-in is inserted, threshold untouched):
+  * **nickel-core HF loss** — first-order shelf in each transformer (bilinear at the internal rate,
+    corner 50 kHz, depth 0.365): −0.18 dB @ 10 kHz, −0.40 dB @ 15 kHz, **−0.68 dB @ 20 kHz**, −0.81 dB @ 22 kHz;
+    44.1 / 48 / 96 kHz hosts within 0.012 dB (20 kHz). With oversampling off the corner is re-warped so the
+    20 kHz loss still matches (~−0.75 dB).
+  * **low-level even-order tube warmth** — grid-swing curvature `k = 0.045` at the GR = 0 Class-A operating
+    point relaxing as `10^(-GR/10)` to `0.025` when the tube is biased back (so the static GR curves are
+    unchanged): 1 kHz STD **H2 0.050 % @ −24 dBFS, 0.200 % @ −12 dBFS, 0.399 % @ −6 dBFS** (1.8× the earlier
+    value), 0 dBFS THD 3.74 % (soft Class-A rounding only, peak 1.41, DC < 5e-9).
+  * **LF flux boost suppressed** — the flux integrator is 25 % self-consistent (`kTrFluxSelfCons = 0.25`):
+    the core's own saturation drop feeds back into its flux, so **30 Hz gain is −0.58 dB @ −12 dBFS,
+    −0.07 dB @ −6 dBFS, +0.89 dB @ 0 dBFS** (was +0.63 / +2.07 / +4.79 dB) while the iron saturation
+    harmonics stay (H3 6.3 % @ 30 Hz, 5.9 % @ 50 Hz, 3.9 % @ 100 Hz at −6 dBFS); 50/100 Hz flat ±0.25 dB.
 
 * **8× oversampling**: linear-phase half-band FIR (Kaiser β = 10.5, 257 taps, stop-band
   ≤ −107.5 dB from 0.273 cyc/sample, pass-band ripple 0.00003 dB to 0.227 cyc/sample).
@@ -63,12 +79,12 @@ input -> input nickel transformer (8 Hz HP, 4 Hz leaky flux, flux saturation + h
 
 ```
 zig c++ -std=c++20 -O2 -Wall -Wextra -I Source tests/dsp_test.cpp -o JavryVariMuDspTest
-./JavryVariMuDspTest          # 142 checks, ~45 s
+./JavryVariMuDspTest          # 153 checks, ~60 s
 ```
 
 or with CMake: `cmake -B build -DJAVRY_VARI_MU_BUILD_TESTS=ON && cmake --build build --target JavryVariMuDspTest`.
 
-Highlights (see the test output for all 142 checks):
+Highlights (see the test output for all 153 checks):
 
 | Check | Result |
 |---|---|
@@ -88,6 +104,7 @@ Highlights (see the test output for all 142 checks):
 | aliasing (15 kHz → folded 3rd) | −156 … −190 dBc @ 44.1/48 k with 8× OS (−65 … −115 dBc without) |
 | ISO 226 weighting | rms 0.40 dB / max 0.81 dB over 29 bands; AUTO GAIN restores ±0.1 dB |
 | DC / tolerance / safety | DC < 1.6e-7, DC offset −7e-10, L−R = +0.060 dB, hot input & NaN clean |
+| GR = 0 texture | HF loss −0.68 dB @ 20 kHz (44.1/48/96 k spread 0.012 dB); H2 0.050 / 0.200 / 0.399 % @ −24/−12/−6 dBFS; 0 dBFS THD 3.74 %; 30 Hz −6 dBFS gain −0.07 dB (H3 3.9 % kept) |
 
 ## UI (`Source/PluginEditor.*`, `Resources/panel_bg.png`)
 

@@ -17,16 +17,23 @@
 //   2. Full balanced Class-A tube chain at the internal rate, per channel:
 //        (a) input nickel stacked-core transformer: DC-killed (8 Hz HP) leaky
 //            flux integrator (4 Hz core knee) with flux saturation
-//            phi^3 / (1 + (phi/phi_s)^2) and hysteresis-loss term phi*|phi|;
+//            phi^3 / (1 + (phi/phi_s)^2) and hysteresis-loss term phi*|phi|
+//            (the flux is partially self-consistent, kTrFluxSelfCons = 0.25, so
+//            the core's own saturation voltage drop feeds back into its flux:
+//            no LF flux boost, flat-to-natural roll-off, harmonics kept);
+//            plus a gentle first-order nickel-core HF loss shelf
+//            (-0.34 dB @ 20 kHz per transformer, -0.68 dB in + out together);
 //        (b) variable-bias (vari-mu) gain cell: a remote-cut-off soft-plus
 //            transfer  y = 2*(F(b) - F(b - k*x))/k,  F = softplus.
 //            The grid bias b is driven by the feedback side-chain detector:
 //                sigma(b) = 1 / (1 + e^-b)      transconductance (mu)
 //                2*sigma(b) = 10^(-GR/20)       -> GR dB = -20 log10(2 sigma)
 //            i.e. the audio passes through the very tube whose bias sets the
-//            gain (no separate VCA).  The curvature of F at the operating point
-//            (1 - sigma -> 1 as the tube is biased back) produces a bias-
-//            dependent 2nd-harmonic "tube warmth" that grows with GR;
+//            gain (no separate VCA).  The grid-swing curvature k = kTubeKClassA
+//            (0.045) at GR = 0 relaxes to kTubeK (0.025) as the tube is biased
+//            back (10^(-GR/10) blend), so the always-on GR = 0 Class-A texture
+//            carries a rich even-order (2nd-harmonic) tube warmth: H2 0.05 % @
+//            -24 dBFS, 0.20 % @ -12 dBFS, 0.40 % @ -6 dBFS (1 kHz, STD);
 //        (c) Javry Class-A glue shaper: an asymmetric C^3-continuous smooth-
 //            knee 6-harmonic soft saturator (value, slope, curvature and jerk
 //            continuous at both knee ends, bounded, monotonic, no hard clip).
@@ -36,8 +43,8 @@
 //            STD  (5670 pair)  : g0 3.0 dB, beta 0.28, knee ceiling P 2.05
 //            T-BAR (6BA6 x 4)  : g0 3.2 dB, beta 0.30, knee ceiling P 1.85,
 //                                more symmetric knee (more odd bite);
-//        (d) output nickel stacked-core transformer (same flux + hysteresis
-//            model, lighter);
+//        (d) output nickel stacked-core transformer (same flux + hysteresis +
+//            HF loss shelf model, lighter);
 //        (e) 2.5 Hz TPT DC blocker.
 //   3. Feedback side-chain detector (per channel):
 //        12AL5 full-wave soft rectifier (contact potential 0.01 + thermal
@@ -461,8 +468,10 @@ namespace jvm
         double kSat  = 1.0;      // flux saturation depth
         double kHyst = 0.04;     // hysteresis-loss depth
         double invPhiS2 = 8.0;   // 1 / phi_s^2
+        double roll  = 0.0;      // HF loss shelf 1-pole state (TPT low-pass leg)
+        double gRoll = 0.0;      // TPT coefficient (kTrRollHz, internal rate)
 
-        void reset() noexcept { hp = 0.0; flux = 0.0; }
+        void reset() noexcept { hp = 0.0; flux = 0.0; roll = 0.0; }
     };
 
     //==========================================================================
@@ -486,6 +495,7 @@ namespace jvm
         double ctrlBias  = 0.0;
         double ctrlSpB   = 0.6931471805599453;
         double ctrlD     = 1.41;   // glue-shaper drive gain (raw, GR driven)
+        double ctrlK     = 0.045;    // tube grid-swing curvature (GR dependent; 0.045 at GR=0)
 
         // audio states
         Biquad           scHp;       // 100 Hz HP SC biquad
@@ -498,6 +508,7 @@ namespace jvm
             meter1 = 0.0; meter2 = 0.0;
             ctrlSigma = 0.5; ctrlBias = 0.0; ctrlSpB = 0.6931471805599453;
             ctrlD = 1.41;
+            ctrlK = 0.045;
             scHp.reset();
             trIn.reset(); trOut.reset();
             dcLp = 0.0;
@@ -525,9 +536,10 @@ namespace jvm
         static constexpr TubeShape kTubeTbar { 2.40, 18.0 };
 
         // ---- tube core --------------------------------------------------------
-        static constexpr double kTubeK       = 0.025;   // grid swing per unit signal
-        static constexpr double kTubeKStd    = 0.025;
-        static constexpr double kTubeKTbar   = 0.025;
+        static constexpr double kTubeK       = 0.025;   // grid swing per unit signal (biased-back tube, GR >> 0)
+        static constexpr double kTubeKClassA = 0.045;   // grid swing at the GR = 0 Class-A operating point (even-order warmth)
+        static constexpr double kTubeKStd    = kTubeKClassA;   // GR = 0 values per tube family
+        static constexpr double kTubeKTbar   = kTubeKClassA;
 
         // ---- glue shaper ------------------------------------------------------
         static constexpr double kKneeStdTp = 1.0343, kKneeStdCp = 1.8518, kKneeStdTn = 1.8842, kKneeStdCn = 2.5613;
@@ -548,6 +560,9 @@ namespace jvm
         static constexpr double kTrFluxRefHz = 100.0;
         static constexpr double kTrInKSat    = 1.20, kTrInKHyst  = 0.050, kTrInPhiS  = 0.35;
         static constexpr double kTrOutKSat   = 0.80, kTrOutKHyst = 0.040, kTrOutPhiS = 0.40;
+        static constexpr double kTrFluxSelfCons = 0.25;  // flux integrator partial self-consistency (source-impedance share)
+        static constexpr double kTrRollHz    = 50000.0;  // nickel-core HF loss shelf corner (per transformer)
+        static constexpr double kTrRollDepth = 0.365;   // shelf depth per transformer (~ -0.34 dB @ 20 kHz each, -0.68 dB combined)
 
         // ---- DC blocker -------------------------------------------------------
         static constexpr double kDcBlockHz = 2.5;
@@ -613,6 +628,24 @@ namespace jvm
             const double wHp   = 2.0 * kPi * kTrHpHz;
             const double gHp   = std::tan (wHp / (2.0 * fsInt));
 
+            // nickel-core HF loss shelf: bilinear TPT one-pole leg, corner kTrRollHz.
+            // When the internal rate is too low to place the corner (oversampling
+            // off at <= 96 kHz hosts) the corner is re-warped so the loss at 20 kHz
+            // matches the prototype's per-stage attenuation.
+            double gRoll = 0.0;
+            if (kTrRollHz < 0.43 * fsInt)
+            {
+                const double t = std::tan (kPi * kTrRollHz / fsInt);
+                gRoll = t / (1.0 + t);
+            }
+            else
+            {
+                const double fRef = std::min (20000.0, 0.48 * fsInt);
+                const double tRef = std::tan (kPi * fRef / fsInt);
+                const double g = tRef * (kTrRollHz / fRef);
+                gRoll = g / (1.0 + g);
+            }
+
             // 100 Hz 2nd-order Butterworth high-pass, designed directly in its
             // TPT/SVF-friendly biquad form (bilinear, pre-warped at 100 Hz).
             {
@@ -634,10 +667,12 @@ namespace jvm
                     chState[ch].trIn.scale = kTrFluxRefHz / kTrFluxHz;
                     chState[ch].trIn.kSat = kTrInKSat; chState[ch].trIn.kHyst = kTrInKHyst;
                     chState[ch].trIn.invPhiS2 = 1.0 / (kTrInPhiS * kTrInPhiS);
+                    chState[ch].trIn.gRoll = gRoll;
                     chState[ch].trOut.gHp = gHp;   chState[ch].trOut.gFlux = gFlux;
                     chState[ch].trOut.scale = kTrFluxRefHz / kTrFluxHz;
                     chState[ch].trOut.kSat = kTrOutKSat; chState[ch].trOut.kHyst = kTrOutKHyst;
                     chState[ch].trOut.invPhiS2 = 1.0 / (kTrOutPhiS * kTrOutPhiS);
+                    chState[ch].trOut.gRoll = gRoll;
                 }
             }
 
@@ -886,16 +921,45 @@ namespace jvm
                 tr.hp = hp + v;
                 x = x - hp;
             }
-            // leaky flux integrator (4 Hz) -> normalised flux (1.0 at 100 Hz)
+            // leaky flux integrator (4 Hz) -> normalised flux (1.0 at 100 Hz).
+            // Partial self-consistency (kTrFluxSelfCons): the flux is driven by the
+            // winding voltage blended toward the corrected secondary voltage, so the
+            // core's own saturation voltage drop feeds back into its flux.  Without
+            // this the (quadrature) flux drop term inflated the LF fundamental
+            // (+2.07 dB at 30 Hz / -6 dBFS); at 0.25 the LF stays flat-to-natural
+            // roll-off while the iron saturation harmonics remain.
             {
-                const double v = (x - tr.flux) * tr.gFlux;
-                const double lp = v + tr.flux;
-                tr.flux = lp + v;
-                const double phi = lp * tr.scale;
-                const double phi2 = phi * phi;
-                const double sat = phi * phi2 / (1.0 + phi2 * tr.invPhiS2);
-                const double hyst = phi * std::abs (phi);
-                x -= tr.kSat * sat + tr.kHyst * hyst;
+                const double xin = x;
+                double flux = tr.flux;
+                double y = xin;
+                for (int it = 0; it < 2; ++it)
+                {
+                    const double xf = xin + kTrFluxSelfCons * (y - xin);
+                    const double v = (xf - flux) * tr.gFlux;
+                    const double lp = v + flux;
+                    const double fluxNew = lp + v;
+                    const double phi = lp * tr.scale;
+                    const double phi2 = phi * phi;
+                    const double sat = phi * phi2 / (1.0 + phi2 * tr.invPhiS2);
+                    const double hyst = phi * std::abs (phi);
+                    y = xin - (tr.kSat * sat + tr.kHyst * hyst);
+                    if (it == 1)
+                        flux = fluxNew;
+                }
+                tr.flux = flux;
+                x = y;
+            }
+
+            // nickel stacked-core HF loss: first-order high-shelf cut (TPT one-pole
+            // leg, bilinear at the internal rate): x -> (1 - a) x + a LP(x).
+            // ~-0.34 dB per transformer at 20 kHz (-0.68 dB combined), smooth from
+            // ~2 kHz upward, and only a very small low-frequency group delay (so the
+            // reported half-band latency / impulse-peak alignment is unchanged).
+            {
+                const double v = (x - tr.roll) * tr.gRoll;
+                const double lp = v + tr.roll;
+                tr.roll = lp + v;
+                x = x - kTrRollDepth * (x - lp);
             }
             return x;
         }
@@ -1082,7 +1146,7 @@ namespace jvm
                 updateControlTick (ch, modeIdx, tubeIdx, linkOn, chCount, tbar);
 
             // ---- internal-rate chain: audio + feedback detector + control loop ----
-            const double kOverK = 1.0 / kTubeK * 2.0;
+            // (per-channel grid-swing curvature ctrlK: see updateControlTick)
             for (int i = 0; i < intLen; ++i)
             {
                 for (int ch = 0; ch < chCount; ++ch)
@@ -1094,8 +1158,11 @@ namespace jvm
                     // (a) input transformer
                     x = transformer (cs.trIn, x);
 
-                    // (b) variable-bias (vari-mu) tube core
-                    double y = kOverK * (cs.ctrlSpB - softplus (cs.ctrlBias - kTubeK * x));
+                    // (b) variable-bias (vari-mu) tube core (curvature ctrlK: 0.045 at GR=0
+                    //     for the warm Class-A even-order texture, relaxing to 0.025 as
+                    //     the tube is biased back by gain reduction)
+                    const double kT = cs.ctrlK;
+                    double y = (2.0 / kT) * (cs.ctrlSpB - softplus (cs.ctrlBias - kT * x));
 
                     // (c) Javry Class-A glue shaper: level-proportional drive that
                     //     grows with the tube bias (GR) - a hot signal or deep GR
@@ -1349,6 +1416,9 @@ namespace jvm
             cs.ctrlSigma = sigma;
             cs.ctrlBias  = std::log (sigma / (1.0 - sigma));
             cs.ctrlSpB   = softplus (cs.ctrlBias);
+            // grid-swing curvature: full Class-A warmth at GR = 0, relaxing toward the
+            // biased-back value as transconductance 2*sigma falls (10^(-GR/10) = (2 sigma)^2)
+            cs.ctrlK     = kTubeK + (kTubeKClassA - kTubeK) * (2.0 * sigma) * (2.0 * sigma);
             const double g0   = tbar ? kGlueG0Tbar   : kGlueG0Std;
             const double beta = tbar ? kGlueBetaTbar : kGlueBetaStd;
             cs.ctrlD     = std::exp ((g0 + (1.0 + beta) * gr) * c);
