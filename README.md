@@ -4,9 +4,10 @@
 JasonPark Audio · FeelGhood Music · Javry series (`Javry Vari-Mu` VM-1)
 
 A clean-room, circuit-equation model of the classic remote-cut-off tube stereo limiters
-(6386 / 5670 standard · 6BA6 × 4 T-Bar), dressed as a **2U brushed-lilac (lavender) rack
-faceplate** with two large analog needle VU meters, a deep plum control plate, ten knurled
-knobs and seven metal toggles — the Javry series look.
+(6386 / 5670 standard · 6BA6 × 4 T-Bar), dressed as a **2U dark-navy brushed-steel rack
+faceplate** with two large warm back-lit ivory VU meters, a charcoal control plate, ten knurled
+knobs and seven toggles — silver **Jasonpark** (Lobster) logo, the drawn portrait emblem
+under the left meter and the **JasonPark** signature under the right meter.
 
 ---
 
@@ -92,13 +93,17 @@ Highlights (see the test output for all 142 checks):
 
 * Native design grid **1408 × 704** (2:1, 2U), default window 704 × 352, resizable 480 × 240 …
   2112 × 1056 with a locked aspect ratio; all drawing/hit-tests are in design coordinates.
-* `Resources/panel_bg.png` — static photo-real faceplate (brushed lilac chassis from a generated
-  brushed-metal base, rack slots, screws, embossed **Jasonpark** (Lobster) / **VARI-MU LIMITER
-  COMPRESSOR** / **FeelGhood Music**, two ivory-backlit VU meters with 0–12 dB + red 12–16 dB
-  gain-reduction scale and "Javry" script, deep plum plate with legends, knurled knob bodies,
-  toggle slots and LED sockets).
-* Editor draws live: analog needles (VU ballistics from the DSP, 60 Hz), knob pointers with
-  value read-outs, toggle bats + soft LEDs, channel LEDs.
+* `Resources/panel_bg.png` — static photo-real faceplate, retouched from the dark-navy 2U photo
+  (`Resources/source_photo_dark_navy.jpg`): rack slots, screws, silver **Jasonpark** (Lobster)
+  / **VARI-MU LIMITER COMPRESSOR**, two back-lit ivory VU dials with the clean **0–16 dB**
+  gain-reduction scale (ticks every 0.5 dB, brown 12–16 dB zone, 0 at +58° / 16 at −58°,
+  "Javry" script, "GAIN REDUCTION dB", "VU", pivot hub dome), charcoal plate with legends
+  (fixed `8` recovery step, fixed `HP SC - 100 Hz`), knurled knob bodies, empty toggle slots
+  and LED sockets, silver portrait emblem (`Resources/face_emblem_*.png`) under the left meter
+  and signature (`Resources/signature_jasonpark_*.png`) under the right meter.
+* Editor draws live: analog needles (VU ballistics from the DSP, 60 Hz, angle = 58° − GR·7.25°),
+  knob pointers with value read-outs, chrome toggle balls + soft LEDs.
+* Rebuild the faceplate + preview: `python3 tools/build_panel.py` (needs Pillow, numpy, opencv).
 * Preview: `downloads/javry_vari_mu_preview.png` (2816 × 1408, 2×).
 
 ## Build

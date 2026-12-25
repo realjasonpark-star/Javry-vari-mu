@@ -29,15 +29,17 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 # ---------------------------------------------------------------------------
-# Embedded resources (2U brushed-lilac faceplate, 1408 x 704 design grid):
-#   - panel_bg.png : brushed-lilac Javry Vari-Mu front panel (chassis / rack
-#                    slots / screws / embossed Jasonpark + FeelGhood Music
-#                    prints / two ivory analog VU meter faces with the
-#                    0..12 dB + red 12..16 dB gain-reduction scale / deep plum
-#                    control plate with printed legends / knurled knob bodies /
-#                    toggle slot recesses and LED sockets; all live elements -
-#                    needles, pointers, levers, LEDs, value read-outs - are
-#                    drawn by the editor)
+# Embedded resources (2U dark-navy rack faceplate, 1408 x 704 design grid):
+#   - panel_bg.png : dark-navy brushed-steel Javry Vari-Mu front panel (rack
+#                    slots / screws / silver Lobster "Jasonpark" + "VARI-MU
+#                    LIMITER COMPRESSOR" / two warm ivory back-lit VU dials
+#                    with the clean 0..16 dB gain-reduction scale (0 = +58 deg,
+#                    16 = -58 deg, brown 12..16 dB zone) / charcoal control plate
+#                    with legends, knurled knob bodies (pointers erased), empty
+#                    toggle slot recesses and LED sockets / silver portrait emblem
+#                    under the left meter + JasonPark signature under the right
+#                    meter; all live elements - needles, pointers, chrome balls,
+#                    LEDs, value read-outs - are drawn by the editor)
 # ---------------------------------------------------------------------------
 juce_add_binary_data(JavryVariMuData
     SOURCES
