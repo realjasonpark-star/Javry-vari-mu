@@ -264,12 +264,12 @@ JavryVariMuAudioProcessorEditor::JavryVariMuAudioProcessorEditor (JavryVariMuAud
             apvts, td.id, *toggles[(size_t) i]);
     }
 
-    // ---- resizable with locked aspect ratio (1408 : 704 = 2.0, the 2U faceplate) --------
+    // ---- resizable with locked aspect ratio (1660 : 704, the v1.2 spacious faceplate) ---
     aspectConstrainer = std::make_unique<juce::ComponentBoundsConstrainer>();
     aspectConstrainer->setFixedAspectRatio ((double) kDesignWidth / (double) kDesignHeight);
     setConstrainer (aspectConstrainer.get());
     setResizable (true, true);
-    setResizeLimits (480, 240, 2112, 1056);
+    setResizeLimits (566, 240, 2490, 1056);
 
     setOpaque (true);
     setSize (kDefaultWidth, kDefaultHeight);
@@ -384,7 +384,7 @@ void JavryVariMuAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colours::black);
     g.fillRect (0.0f, 0.0f, (float) kDesignWidth, (float) kDesignHeight);
 
-    // photo-real dark-navy 2U faceplate (1408 x 704 native design grid, 2:1)
+    // photo-real dark-navy brushed-steel faceplate (1660 x 704 native design grid, v1.2)
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
     g.drawImage (backgroundImage, 0, 0, kDesignWidth, kDesignHeight,
                  0, 0, backgroundImage.getWidth(), backgroundImage.getHeight());

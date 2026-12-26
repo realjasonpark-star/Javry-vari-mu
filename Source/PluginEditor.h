@@ -10,23 +10,26 @@
 
 //==============================================================================
 /**
-    The editor: "Javry Vari-Mu" v1.1.0 - M-S mastering faceplate
-    (native design grid 1408 x 704 = 2:1, default window 704 x 352, resizable
-    with a locked 2.0 aspect ratio between 480 x 240 and 2112 x 1056).
+    The editor: "Javry Vari-Mu" v1.2 - spacious 830 x 352 M-S mastering faceplate
+    (native design grid 1660 x 704, default window 830 x 352 - the same 830 px width as
+    Javry Opto v1.2 - resizable with a locked 1660:704 aspect ratio between 566 x 240 and
+    2490 x 1056).  The v1.1 layout simply moved to the centre (old centre 704 -> 830):
+    every element keeps its size and relative spacing on the widened chassis.
 
-    Every drawing primitive and hit-test works in the logical 1408 x 704 design
+    Every drawing primitive and hit-test works in the logical 1660 x 704 design
     coordinates; a single AffineTransform scales them to the current window
     size, so the UI stays pixel-sharp at any scale.
 
     Resources/panel_bg.png holds all the static photo-real hardware at its
-    native 1408 x 704 resolution (tools/build_panel.py v1.1, the approved
-    javry_vari_mu_ms_preview_v2 design):
-      - silver Lobster "Jasonpark" (58 px, x1.18) + "VARI-MU M-S COMPRESSOR";
+    native 1660 x 704 resolution (tools/build_panel_v12.py, the spacious 830 layout):
+      - silver Lobster "Jasonpark" (58 px, x1.18) + "VARI-MU M-S COMPRESSOR" (centre 830);
       - two 70 % warm back-lit ivory VU gain-reduction dials (0..16 dB, 0 at
         +58 deg / right, 16 at -58 deg / left) + silver "Mid" / "Side" labels;
-      - expanded charcoal plate (736 x 582) with the ten CNC satin-titanium
+      - expanded charcoal plate (736 x 582, x 462..1198) with the ten CNC satin-titanium
         knobs (body only - pointers erased), printed legends / ticks / step
-        labels, empty toggle slot recesses and LED sockets, 4 corner screws.
+        labels, empty toggle slot recesses and LED sockets, 4 corner screws;
+      - dark-navy brushed-steel chassis 1408 -> 1660 widened without stretch (spliced
+        centre band behind the plate, rack-ear slots kept at both outer ends).
 
     Everything live is drawn here on top of that photo:
       - two VU needles: left = Mid GR (dB), right = Side GR (dB); pure gain
@@ -99,21 +102,21 @@ private:
     float designScale() const noexcept { return (float) getWidth() / (float) kDesignWidth; }
 
     //==============================================================================
-    // Design grid (1408 x 704 = the 2U faceplate, identical to panel_bg.png)
-    static constexpr int   kDesignWidth   = 1408;
+    // Design grid (1660 x 704 = the v1.2 spacious faceplate, identical to panel_bg.png)
+    static constexpr int   kDesignWidth   = 1660;
     static constexpr int   kDesignHeight  = 704;
-    static constexpr int   kDefaultWidth  = 704;          // 0.5x of the design grid
+    static constexpr int   kDefaultWidth  = 830;          // 0.5x of the design grid
     static constexpr int   kDefaultHeight = 352;
 
     // ---- 70 % VU meters (GR 0 .. 16 dB: 0 at +58 deg, 16 at -58 deg) ---------------------
-    //      left meter = Mid GR, right meter = Side GR (geometry mirrors tools/build_panel.py)
-    static constexpr float kPivotX[2]      = { 177.05f, 1231.30f };
+    //      left meter = Mid GR, right meter = Side GR (geometry mirrors tools/build_panel_v12.py)
+    static constexpr float kPivotX[2]      = { 303.05f, 1357.30f };
     static constexpr float kPivotY         = 369.65f;
-    static constexpr float kMeterGlassX0[2] = { 48.25f, 1102.15f };
-    static constexpr float kMeterGlassX1[2] = { 305.85f, 1360.45f };
+    static constexpr float kMeterGlassX0[2] = { 174.25f, 1228.15f };
+    static constexpr float kMeterGlassX1[2] = { 431.85f, 1486.45f };
     static constexpr float kMeterGlassY0    = 244.35f;
     static constexpr float kMeterGlassY1    = 372.10f;
-    static constexpr float kMeterTileX0[2]  = { 27.25f, 1086.75f };
+    static constexpr float kMeterTileX0[2]  = { 153.25f, 1212.75f };
     static constexpr float kMeterTileY0     = 230.0f;
     static constexpr float kMeterTileW[2]   = { 293.5f, 294.5f };
     static constexpr float kMeterTileH      = 234.0f;
@@ -139,16 +142,16 @@ private:
     static constexpr float kValueFontH  = 18.0f;
 
     static constexpr KnobDef kKnobs[10] = {
-        { JavryVariMuAudioProcessor::paramRecoveryL,  428.0f, 228.0f, true  , 0 },   // MID RECOVERY
-        { JavryVariMuAudioProcessor::paramOutputL,    566.0f, 228.0f, false , 0 },   // MID OUTPUT
-        { JavryVariMuAudioProcessor::paramDualInput,  704.0f, 228.0f, false , 0 },   // DUAL INPUT
-        { JavryVariMuAudioProcessor::paramOutputR,    842.0f, 228.0f, false , 0 },   // SIDE OUTPUT
-        { JavryVariMuAudioProcessor::paramRecoveryR,  980.0f, 228.0f, true  , 0 },   // SIDE RECOVERY
-        { JavryVariMuAudioProcessor::paramThresholdL, 428.0f, 472.0f, false , 1 },   // MID THRESHOLD
-        { JavryVariMuAudioProcessor::paramAttackL,    566.0f, 472.0f, false , 1 },   // MID ATTACK
-        { JavryVariMuAudioProcessor::paramMix,        704.0f, 472.0f, false , 1 },   // DRY / WET
-        { JavryVariMuAudioProcessor::paramAttackR,    842.0f, 472.0f, false , 1 },   // SIDE ATTACK
-        { JavryVariMuAudioProcessor::paramThresholdR, 980.0f, 472.0f, false , 1 }    // SIDE THRESHOLD
+        { JavryVariMuAudioProcessor::paramRecoveryL,  554.0f, 228.0f, true  , 0 },   // MID RECOVERY
+        { JavryVariMuAudioProcessor::paramOutputL,    692.0f, 228.0f, false , 0 },   // MID OUTPUT
+        { JavryVariMuAudioProcessor::paramDualInput,  830.0f, 228.0f, false , 0 },   // DUAL INPUT
+        { JavryVariMuAudioProcessor::paramOutputR,    968.0f, 228.0f, false , 0 },   // SIDE OUTPUT
+        { JavryVariMuAudioProcessor::paramRecoveryR,  1106.0f, 228.0f, true  , 0 },  // SIDE RECOVERY
+        { JavryVariMuAudioProcessor::paramThresholdL, 554.0f, 472.0f, false , 1 },   // MID THRESHOLD
+        { JavryVariMuAudioProcessor::paramAttackL,    692.0f, 472.0f, false , 1 },   // MID ATTACK
+        { JavryVariMuAudioProcessor::paramMix,        830.0f, 472.0f, false , 1 },   // DRY / WET
+        { JavryVariMuAudioProcessor::paramAttackR,    968.0f, 472.0f, false , 1 },   // SIDE ATTACK
+        { JavryVariMuAudioProcessor::paramThresholdR, 1106.0f, 472.0f, false , 1 }  // SIDE THRESHOLD
     };
 
     // ---- four toggles (single row: LINK | HP SC - 100 Hz | STD / T-BAR | BYPASS) --------
@@ -162,10 +165,10 @@ private:
     static constexpr float kLedGlowR        = 17.0f;
 
     static constexpr ToggleDef kToggles[4] = {
-        { JavryVariMuAudioProcessor::paramLink,   448.0f, 644.0f, 601.0f, 0xff7df0c0u },  // LINK    mint
-        { JavryVariMuAudioProcessor::paramHpSc,   618.0f, 644.0f, 601.0f, 0xffffc76bu },  // HP SC   amber
-        { JavryVariMuAudioProcessor::paramTbar,   788.0f, 644.0f, 601.0f, 0xffffa06eu },  // T-BAR   orange
-        { JavryVariMuAudioProcessor::paramBypass, 958.0f, 644.0f, 601.0f, 0xffff5c4au }   // BYPASS  red
+        { JavryVariMuAudioProcessor::paramLink,   575.0f, 644.0f, 601.0f, 0xff7df0c0u },  // LINK    mint
+        { JavryVariMuAudioProcessor::paramHpSc,   745.0f, 644.0f, 601.0f, 0xffffc76bu },  // HP SC   amber
+        { JavryVariMuAudioProcessor::paramTbar,   915.0f, 644.0f, 601.0f, 0xffffa06eu },  // T-BAR   orange
+        { JavryVariMuAudioProcessor::paramBypass, 1085.0f, 644.0f, 601.0f, 0xffff5c4au }  // BYPASS  red
     };
 
     //==============================================================================

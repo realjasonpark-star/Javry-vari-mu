@@ -29,17 +29,19 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 # ---------------------------------------------------------------------------
-# Embedded resources (2U dark-navy rack faceplate, 1408 x 704 design grid) - v1.1.0 M-S mastering UI:
-#   - panel_bg.png : dark-navy brushed-steel Javry Vari-Mu v1.1 front panel
-#                    (rack slots / screws / silver Lobster "Jasonpark" 58 px +
-#                    "VARI-MU M-S COMPRESSOR" / two 70 % warm ivory back-lit VU
-#                    gain-reduction dials with the clean 0..16 dB scale (0 = +58 deg,
-#                    16 = -58 deg, brown 12..16 dB zone) + silver "Mid" / "Side"
-#                    labels / expanded charcoal plate 736 x 582 with legends,
-#                    ticks, ten CNC satin-titanium knob bodies (pointers erased),
-#                    four empty toggle slot recesses and LED sockets / 4 plate
-#                    screws; all live elements - needles, glass gloss, engraved
-#                    silver pointers, chrome balls, LEDs, 18 px value read-outs -
+# Embedded resources (dark-navy brushed-steel rack faceplate, v1.2 1660 x 704 design grid,
+# window 830 x 352; DSP unchanged since v1.1.0):
+#   - panel_bg.png : dark-navy brushed-steel Javry Vari-Mu v1.2 front panel, built by
+#                    tools/build_panel_v12.py (the v1.1 layout moved +126 design px to the
+#                    centre of the widened chassis, no stretch): rack slots / screws /
+#                    silver Lobster "Jasonpark" 58 px + "VARI-MU M-S COMPRESSOR" (centre
+#                    830) / two 70 % warm ivory back-lit VU gain-reduction dials with the
+#                    clean 0..16 dB scale (0 = +58 deg, 16 = -58 deg, brown 12..16 dB
+#                    zone) + silver "Mid" / "Side" labels / expanded charcoal plate
+#                    736 x 582 (x 462..1198) with legends, ticks, ten CNC satin-titanium
+#                    knob bodies (pointers erased), four empty toggle slot recesses and
+#                    LED sockets / 4 plate screws; all live elements - needles, glass gloss,
+#                    engraved silver pointers, chrome balls, LEDs, 18 px value read-outs -
 #                    are drawn by the editor)
 # ---------------------------------------------------------------------------
 juce_add_binary_data(JavryVariMuData

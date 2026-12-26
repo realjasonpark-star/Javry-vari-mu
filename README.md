@@ -1,13 +1,14 @@
-# Javry Vari-Mu v1.1.0
+# Javry Vari-Mu v1.1.0 (UI v1.2 — 830 × 352 spacious layout)
 
 **Dedicated M-S mastering variable-bias (vari-mu) tube compressor — VST3 (Windows x64) · VST3 + AU (macOS Universal)**  
 JasonPark Audio · FeelGhood Music · Javry series (`Javry Vari-Mu` VM-1)
 
 A clean-room, circuit-equation model of the classic remote-cut-off tube compressor
-(6386 / 5670 standard · 6BA6 × 4 T-Bar), dressed as a **2U dark-navy brushed-steel rack
-faceplate**: two 70 % warm back-lit ivory VU **gain-reduction** meters (left **Mid**, right
-**Side**), an expanded charcoal centre plate with ten CNC satin-titanium knobs, and one row of
-four metal toggles — silver **Jasonpark** (Lobster) logo + **VARI-MU M-S COMPRESSOR**.
+(6386 / 5670 standard · 6BA6 × 4 T-Bar), dressed as a **dark-navy brushed-steel rack
+faceplate** (v1.2: 830 × 352 window, 1660 × 704 design grid, centred layout): two 70 % warm
+back-lit ivory VU **gain-reduction** meters (left **Mid**, right **Side**), an expanded charcoal
+centre plate with ten CNC satin-titanium knobs, and one row of four metal toggles — silver
+**Jasonpark** (Lobster) logo + **VARI-MU M-S COMPRESSOR**.
 
 ## v1.1.0 — M-S mastering
 
@@ -110,30 +111,70 @@ Highlights (see the test output for all 137 checks):
 | DC / tolerance / safety | DC < 1.8e-8, DC offset 6e-10, Mid−Side = +0.060 dB, hot input & NaN clean, GR cap 40 dB |
 | GR = 0 texture | HF loss −0.680 dB @ 20 kHz (44.1/48/96 k spread 0.012 dB); H2 0.050 / 0.200 / 0.398 % @ −24/−12/−6 dBFS; 0 dBFS THD 3.74 %; 30 Hz −6 dBFS gain −0.07 dB (H3 3.92 % kept) |
 
-## UI (`Source/PluginEditor.*`, `Resources/panel_bg.png`)
+## UI (`Source/PluginEditor.*`, `Resources/panel_bg.png`) — v1.2 spacious 830 × 352 layout
 
-* Native design grid **1408 × 704** (2:1, 2U), default window 704 × 352, resizable 480 × 240 …
-  2112 × 1056 with a locked aspect ratio; all drawing/hit-tests are in design coordinates.
-* `Resources/panel_bg.png` — static photo-real faceplate (built by `tools/build_panel.py` v1.1,
-  identical to the approved `downloads/javry_vari_mu_ms_preview_v2.png` design):
+**v1.2 spacious pass** (user: "그리고 vari-mu 의 ui도 가로크기를 이것과 같게 맞추고 배치를 중앙중심으로
+그대로 이동" — same 830 px window width as Javry Opto v1.2) — `Resources/panel_bg.png` is rebuilt
+by `tools/build_panel_v12.py`:
+
+* **design grid 1408 × 704 → 1660 × 704** (+252 design px, +126 per side); window opens at
+  **830 × 352 px**, aspect locked 1660 : 704, resizable 566 × 240 … 2490 × 1056.
+* every element keeps its v1.1 size and relative spacing and simply **moves +126 design px in x**
+  (old centre 704 → new centre 830); NO horizontal stretch of any element:
+
+| Element | v1.1 (1408 grid) | v1.2 (1660 grid) |
+|---|---|---|
+| centre plate 736 × 582 | x 336–1072, y 86–668 | **x 462–1198, y 86–668** |
+| knob columns (spacing 138) | 428 / 566 / 704 / 842 / 980 | **554 / 692 / 830 / 968 / 1106** |
+| knob rows / value read-outs | cy 228 / 472 · y 320 / 566 | unchanged |
+| toggle row (spacing 170, centred on 830) | 448 / 618 / 788 / 958 | **575 / 745 / 915 / 1085** (slot y 644, LED y 601) |
+| rule line | x 372–1036, y 589 | **x 498–1162, y 589** |
+| plate screws | (351 / 1057, 101 / 653) | **(477 / 1183, 101 / 653)** |
+| VU tile centres / tile boxes | 174 / 1234 · (27.25–320.75) / (1086.75–1381.25) | **300 / 1360 · (153.25–446.75) / (1212.75–1507.25)** |
+| VU pivots / glass | 177.05 / 1231.30 · x 48.25–305.85 / 1102.15–1360.45 | **303.05 / 1357.30 · x 174.25–431.85 / 1228.15–1486.45** (y unchanged) |
+| header logo / caption centre | 704 | **830** |
+| rack-ear slots (chassis) | photo ends | left kept, right **+252** → 1572–1640 (mirrors left 20–88) |
+
+* chassis widening (`widen_paint()` in `tools/build_panel_v12.py`): the clean v1.1 chassis (old meters,
+  old charcoal plate and watermark erased, header erased — 1408 grid) is widened to 1660 by splicing
+  a **252 px band at old x 704..956**: left [0, 704) stays, right [704, 1408) moves to [956, 1660).
+  Low frequency = normalised-convolution diffusion of the flanking paint + boundary tone correction;
+  high frequency = a row-coherent clean donor slab (old x 150..402, same rows → top/bottom border,
+  bevel and brush streaks line up) whose grain amplitude follows the real paint on both sides; both
+  joins are smoothstep cross-faded over 30 px. **No stretch, no tile seam.** The splice band lies
+  under the centre plate except for the thin top / bottom chassis strips.
+* erased chassis paint (old meter / plate areas, header, splice band) is rebuilt with a cross-faded
+  **quilt of clean photo grain donors** (below-meter paint + top band) instead of the v1.1 26 px
+  repeating tile, so the exposed left / right margins show no repeating scratch motif.
+* build-time audits (`tmp/varimu_v12/qa/layout_audit.txt`):
+  * centre: plate, knob columns, toggle group, VU tile centres, plate screws, rule line and header all
+    830.00 (VU tile bbox 830.25 — the two source housings differ by 1 px, inherited from v1.1);
+  * overlaps 0: tile↔plate gap 15.25 / 14.75 px, chassis edge→tile 153.25 / 152.75 px, ear-slot→tile
+    174 / 188 px, caption→plate 4 px, toggle ink span 502–1158 inside the plate;
+  * splice seam: join columns' mean |dI/dx| 1.276 / 1.277 (L−1 1.493 / R+1 1.493) vs median 1.333, p95
+    1.883; band grain std 5.08 vs neighbours 5.45 / 5.84; bottom-strip joins 0.955 / 1.306 vs local
+    median 1.231 / 0.998 (no vertical edge);
+  * editor ↔ builder 1:1 sync: every constant in `PluginEditor.h/.cpp` parsed and compared (0 mismatches).
+* Editor draws live at 60 Hz: analog needles (left Mid GR, right Side GR; 0.70 × source geometry:
+  pivots 303.05 / 1357.30, y 369.65; angle = 58° − GR·7.25°), glass gloss over the needles,
+  engraved silver knob pointers (shadow + dark keyline + bright core + highlight + centre boss),
+  18 px value read-outs at y 320 / 566, chrome toggle balls (Ø 19, ±23 px) + soft LED glow
+  (LED y 601, slot y 644).
+* Rebuild the faceplate + preview: `python3 tools/build_panel_v12.py` (needs Pillow, numpy, opencv).
+  Outputs `Resources/panel_bg.png` (1660 × 704), `downloads/javry_vari_mu_v12_preview_830.png`
+  (3320 × 1408, 2×) and QA crops under `tmp/varimu_v12/qa/`. `--audit` prints the geometry audits only.
+* Preview: `downloads/javry_vari_mu_v12_preview_830.png` (v1.2 spacious layout); the v1.1 preview
+  `downloads/javry_vari_mu_preview.png` stays for comparison.
+* v1.1 builder `tools/build_panel.py` and its notes stay as the 1408-grid history:
   * silver **Jasonpark** Lobster emblem 58 px (×1.18) + **VARI-MU M-S COMPRESSOR** 16 px;
   * two 70 % VU meters (293.5 × 234 / 294.5 × 234 design px) with warm lamp glow, paper grain,
     inner shadow, 0–16 dB dial (0 at +58° / 16 at −58°), pivot hub dome, silver **Mid** / **Side**
     Lobster labels (no portrait / signature);
-  * expanded centre plate 736 × 582 (x 336–1072, y 86–668) with ticks, titles, range captions,
-    recovery step labels, ten **CNC satin-titanium knob bodies** (d = 92, concentric lathe grooves,
-    chamfer rim, 72-tooth knurled skirt, upper-left key light; pointers erased), four empty toggle
-    slot recesses, LED sockets, rule line and 4 plate screws.
-* Editor draws live at 60 Hz: analog needles (left Mid GR, right Side GR; 0.70 × source geometry:
-  pivots 177.05 / 1231.30, y 369.65; angle = 58° − GR·7.25°), glass gloss over the needles,
-  engraved silver knob pointers (shadow + dark keyline + bright core + highlight + centre boss),
-  18 px value read-outs at y 320 / 566, chrome toggle balls (Ø 19, ±23 px) + soft LED glow
-  (LED y 601, slot y 644).
-* Rebuild the faceplate + preview: `python3 tools/build_panel.py` (needs Pillow, numpy, opencv).
-  Outputs `Resources/panel_bg.png` (1408 × 704), `downloads/javry_vari_mu_preview.png`
-  (2816 × 1408, 2×) and QA crops under `tmp/varimu_ms_preview/qa_build/`.
-* Preview: `downloads/javry_vari_mu_preview.png` (v1.1 final, pixel-identical to the approved
-  `downloads/javry_vari_mu_ms_preview_v2.png`).
+  * expanded centre plate 736 × 582 with ticks, titles, range captions, recovery step labels, ten
+    **CNC satin-titanium knob bodies** (d = 92; pointers erased), four empty toggle slot recesses,
+    LED sockets, rule line and 4 plate screws.
+  * design grid 1408 × 704 (2:1), default window 704 × 352, resizable 480 × 240 … 2112 × 1056.
+* DSP / processor sources are untouched by v1.2.
 
 ## Build
 
